@@ -123,6 +123,7 @@
     const defaults = {
         segment: "biz", product: "bess", voltage: "0.4", mount: "roof", lang: "ro",
         phases: "3", eqBrand: "auto", eqInverter: "", eqBattery: "",   // подбор моделей из прайса (generator.js)
+        panelModel: "",     // модель панели LONGi «LR8-66HGD-620M» (RATEBOOK.panels, 2026-12-03); "" — типовая из базы ставок
         pvKwp: 0, inverterKw: 0, pricePerKwp: 0, pricePerKwpCurrency: "MDL", pricePerKwpVat: "gross", powerIncreasePrice: 0, roofType: "", roofMaterial: "", bessKw: 500, bessKwh: 1000, distanceKm: 50, cableLvM: 50, cableMvM: 300, zeroExport: false,
         client: "", location: "", leadId: "", goal: "", validDays: null, managerPhone: "",   // validDays null — по сегменту: дом 14, бизнес 30 (решение 2)
         // волна 2 ревизии (2026-10-30): вид оффера, оплата по этапам, ответственный, потребление для окупаемости (решение 7)
@@ -148,6 +149,8 @@
     function fromStored(s) {
         const out = { ...defaults, ...OLD, ...s };
         (out.bessVariants || []).forEach(v => { if (!v.bessPriceVat) v.bessPriceVat = "net"; });
+        // мощность BESS = инверторы СЭС (2026-12-03) — у новых вариантов; сохранённые раньше остаются со своими кВт
+        (out.bessVariants || []).forEach(v => { if (v.bessKwAuto == null) v.bessKwAuto = false; });
         // срок 7 дней был значением по умолчанию — у незафиксированных офферов он становится авто (14 / 30);
         // у зафиксированного оффера срок не трогаем: дата «действует до» уже у клиента
         if (Number(s.validDays) === 7 && !(s.offer && s.offer.date)) out.validDays = null;
@@ -288,6 +291,39 @@
     $("eqBrand").addEventListener("change", () => { const st = eqStore(); st.eqBrand = $("eqBrand").value; st.eqInverter = ""; st.eqBattery = ""; recalc(); });
     $("eqInverter").addEventListener("change", () => { eqStore().eqInverter = $("eqInverter").value; recalc(); });
     $("eqBattery").addEventListener("change", () => { eqStore().eqBattery = $("eqBattery").value; recalc(); });
+    // Панель LONGi (2026-12-03): серия и мощность → «LR8-66HGD-620M»; правки строки панели — по названию, после смены модели их нет
+    const PANELS = window.RATEBOOK.panels || { families: [], get: () => null };
+    function renderPanelPick() {
+        const pm = PANELS.get(state.panelModel);
+        const fam = pm ? PANELS.families.find(f => f.code === pm.code) : null;
+        const baseWp = (window.RATEBOOK_ACTIVE.norms || {}).panelWp;
+        $("panelFamily").innerHTML = `<option value="">Типовая TOPCon${baseWp ? " " + baseWp + " Вт" : ""} (Tier 1)</option>` +
+            `<optgroup label="LONGi">${PANELS.families.map(f => `<option value="${f.code}">${escapeHtml(f.label)}</option>`).join("")}</optgroup>`;
+        $("panelFamily").value = fam ? fam.code : "";
+        $("panelWp").innerHTML = fam ? fam.watts.map(w => `<option value="${w}">${w} Вт</option>`).join("") : '<option value="">—</option>';
+        $("panelWp").value = pm ? String(pm.w) : "";
+        $("panelWp").disabled = !fam;
+    }
+    $("panelFamily").addEventListener("change", () => {
+        const f = PANELS.families.find(x => x.code === $("panelFamily").value);
+        // мощность — прежняя, если она есть у серии; иначе ближайшая к ней (по умолчанию 620 Вт)
+        const was = (PANELS.get(state.panelModel) || {}).w || 620;
+        const w = f ? f.watts.slice().sort((a, b) => Math.abs(a - was) - Math.abs(b - was) || a - b)[0] : 0;
+        state.panelModel = f ? `${f.code}-${w}M` : "";
+        renderPanelPick();
+        recalc();
+    });
+    $("panelWp").addEventListener("change", () => {
+        const f = PANELS.families.find(x => x.code === $("panelFamily").value);
+        if (f) state.panelModel = `${f.code}-${$("panelWp").value}M`;
+        recalc();
+    });
+    // «СЭС + BESS» бизнеса: галочка «= инверторы СЭС» у поля «BESS, кВт» — у каждого варианта своя
+    $("bessKwAuto").addEventListener("change", () => {
+        if (!sheetsMode()) return;
+        curVariant().bessKwAuto = $("bessKwAuto").checked;
+        recalc();
+    });
     $("vatEnabled").addEventListener("change", () => { state.vatEnabled = $("vatEnabled").checked; recalc(); });
     // Валюта и TVA цены — один список «MDL с TVA / MDL без TVA / EUR …»: значение «MDL:gross»
     const priceBasis = (cur, vat) => `${cur === "EUR" ? "EUR" : "MDL"}:${vat === "net" ? "net" : "gross"}`;
@@ -328,6 +364,7 @@
         if (state.indirect == null) $("indirect").value = fin.indirect ?? "";
         if (state.risk == null) $("risk").value = fin.risk ?? "";
         renderRefsPick();
+        renderPanelPick();
     }
 
     function updateVisibility() {
@@ -338,7 +375,7 @@
         const mv = biz && state.voltage !== "0.4";
         document.querySelectorAll("[data-show]").forEach(el => {
             const k = el.dataset.show;
-            const show = k === "equip" ? !state.manual : k === "home" ? home : k === "pv" ? hasPv : k === "savings" ? hasPv && state.goal !== "grid_sale" : k === "inverter" ? (hasPv || (home && hasBess)) : k === "bess" ? hasBess : k === "bess-power" ? (hasBess && biz) : k === "biz" ? biz : k === "mv" ? mv : k === "zero" ? (hasPv && !(biz && hasBess)) : k === "home-roof" ? (home && hasPv) : k === "fence" ? (biz && ((hasPv && state.mount === "ground") || hasBess)) : true;
+            const show = k === "equip" ? !state.manual : k === "home" ? home : k === "pv" ? hasPv : k === "pv-gen" ? (hasPv && !state.manual) : k === "savings" ? hasPv && state.goal !== "grid_sale" : k === "inverter" ? (hasPv || (home && hasBess)) : k === "bess" ? hasBess : k === "bess-power" ? (hasBess && biz) : k === "biz" ? biz : k === "mv" ? mv : k === "zero" ? (hasPv && !(biz && hasBess)) : k === "home-roof" ? (home && hasPv) : k === "fence" ? (biz && ((hasPv && state.mount === "ground") || hasBess)) : true;
             el.hidden = !show;
         });
         $("validDays").placeholder = `Авто: ${autoValidDays()}`;
@@ -394,6 +431,7 @@
     function newVariant(id, from) {
         return {
             id, bessKw: from.bessKw, bessKwh: from.bessKwh, eqBrand: from.eqBrand || "auto",
+            bessKwAuto: true,   // «СЭС + BESS» бизнеса: мощность BESS = мощность инверторов СЭС (2026-12-03)
             bessPrice: from.bessPrice || 0, bessPriceUnit: from.bessPriceUnit || "kw", bessPriceCurrency: from.bessPriceCurrency || "MDL", bessPriceVat: from.bessPriceVat || "net",
             eqInverter: from === state ? "" : from.eqInverter || "", eqBattery: from.eqBattery || "",
             edits: {}, extra: [], itemOrder: [], inOffer: true
@@ -578,9 +616,24 @@
         return ready;
     }
 
+    // «СЭС + BESS» бизнеса (2026-12-03, решение пользователя): мощность BESS по AC = мощность инверторов СЭС,
+    // как они подобраны на листе СЭС (Sigen 100 + 50 → 150 кВт). Варианты с галочкой «= инверторы СЭС» берут её сами;
+    // без галочки — своё число в поле «BESS, кВт». Возвращает кВт инверторов СЭС (0 — не считали)
+    let pvAcAuto = 0;
+    function syncBessKwAuto() {
+        pvAcAuto = 0;
+        if (!sheetsMode() || state.product !== "pv_bess") return;
+        ensureVariants();
+        pvAcAuto = Number(GEN.generate(genInput("pv")).info.inverterKw) || 0;
+        if (!(pvAcAuto > 0)) return;
+        state.bessVariants.forEach(v => { if (v.bessKwAuto) v.bessKw = pvAcAuto; });
+        if (curVariant().bessKwAuto) { state.bessKw = pvAcAuto; showVarField("bessKw"); }
+    }
+
     function recalc() {
         updateVisibility();
         if (!renderBaseGate()) return;
+        syncBessKwAuto();
         const active = activeSheet();
         const sheets = (sheetsMode() ? sheetIds() : ["main"]).map(computeSheet);
         last = sheets.find(x => x.sheet === active) || sheets[0];
@@ -731,6 +784,11 @@
     function renderSheets() {
         const bar = $("sheetsBar");
         const lblKw = document.querySelector('label[for="bessKw"]'), lblKwh = document.querySelector('label[for="bessKwh"]');
+        const auto = sheetsMode() && state.product === "pv_bess" ? curVariant().bessKwAuto === true : null;
+        $("bessKwAutoBox").hidden = auto === null;
+        $("bessKwAuto").checked = !!auto;
+        $("bessKwAutoText").textContent = pvAcAuto > 0 ? `= инверторы СЭС (${fmt0(pvAcAuto)} кВт)` : "= инверторы СЭС";
+        $("bessKw").readOnly = !!auto;
         if (!sheetsMode()) {
             bar.hidden = true;
             bar.innerHTML = "";
@@ -1890,11 +1948,11 @@
     $("btnSaveCopy").addEventListener("click", () => saveProject(true));
 
     // Новый проект — с нуля: мощности и цены 0, клиента нет, правок и листов нет.
-    // Остаются только выбор системы и личные настройки (язык, телефон, валюты).
+    // Остаются только выбор системы, модель панели и личные настройки (язык, телефон, валюты).
     function newProject() {
         if (unsaved() && !confirm("Начать новый проект с нуля? Несохранённые изменения текущего расчёта пропадут.")) return;
         const prev = state;
-        const keep = ["segment", "product", "voltage", "mount", "phases", "lang", "managerPhone", "managerName", "managerRole", "managerEmail", "currency", "pricePerKwpCurrency", "bessPriceUnit", "bessPriceCurrency"];
+        const keep = ["segment", "product", "voltage", "mount", "phases", "lang", "managerPhone", "managerName", "managerRole", "managerEmail", "currency", "pricePerKwpCurrency", "bessPriceUnit", "bessPriceCurrency", "panelModel"];
         state = { ...defaults, bessKw: 0, bessKwh: 0 };
         keep.forEach(k => { state[k] = prev[k] ?? defaults[k]; });
         setUndo(null);

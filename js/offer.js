@@ -105,6 +105,16 @@
                 grid: ["Rețea", "Livrare în rețea", "conform avizului de racordare"],
                 bess: ["Consum", "Consum propriu", ""]
             },
+            // последний значок схемы по цели станции (2026-12-03): подпись и примечание; значение — GOAL_SHORT
+            nGoal: {
+                self_consumption: ["Consum propriu", ""],
+                zero_export: ["Consum propriu", "fără livrare în rețea"],
+                backup: ["Consum", "alimentare la căderea rețelei"],
+                peak_shaving: ["Consum", "mai puțină putere din rețea la orele de vârf"],
+                arbitrage: ["Rețea", "încărcare la preț mic, descărcare la preț mare"],
+                hybrid: ["Consum și rețea", ""],
+                grid_sale: ["Rețea", "energia produsă se vinde în rețea"]
+            },
             nLimit: "limita în rețea {x} kW", nVariants: "variante: {n} — vezi prețul",
             cTotal: "Total cu TVA, la cheie", cTotalNoVat: "Total, la cheie", cWithVariant: " · centrala + varianta {n}", cVariant: " · varianta {n}",
             cNetVat: "{net} fără TVA · TVA {vat}", cEst: "Preț estimativ — se confirmă după vizita tehnică.", cFirm: "Preț ferm pe durata valabilității ofertei.",
@@ -208,6 +218,15 @@
                 netb: ["Потребление и сеть", "Facturare netă", "излишки — в сеть (просюмер)"],
                 grid: ["Сеть", "Выдача в сеть", "по авизу на подключение"],
                 bess: ["Потребление", "Своё потребление", ""]
+            },
+            nGoal: {
+                self_consumption: ["Своё потребление", ""],
+                zero_export: ["Своё потребление", "без выдачи в сеть"],
+                backup: ["Потребление", "питание при отключении сети"],
+                peak_shaving: ["Потребление", "меньше мощности из сети в часы пик"],
+                arbitrage: ["Сеть", "заряд по низкой цене, разряд по высокой"],
+                hybrid: ["Потребление и сеть", ""],
+                grid_sale: ["Сеть", "выработка продаётся в сеть"]
             },
             nLimit: "лимит выдачи {x} кВт", nVariants: "вариантов: {n} — см. цену",
             cTotal: "Итого с TVA, под ключ", cTotalNoVat: "Итого, под ключ", cWithVariant: " · СЭС + вариант {n}", cVariant: " · вариант {n}",
@@ -442,9 +461,19 @@
         }
         const end = t.nEnd[modeKey || "bess"];
         const limit = meta.exportLimitKw > 0 ? t.nLimit.replace("{x}", qtyFmt(meta.exportLimitKw)) : "";
-        nodes.push(modeKey
-            ? node(home ? "home" : "biz", end[0], end[1], modeKey === "grid" && limit ? limit : end[2])
-            : node(home ? "home" : "biz", end[0], (meta.goal && GOAL_SHORT[lang][meta.goal]) || end[1], limit));
+        const modeNote = modeKey ? (modeKey === "grid" && limit ? limit : end[2]) : limit;
+        // цель станции выбрана — последний значок по ней (2026-12-03): «Продажа в сеть» — сеть, а не «Facturare netă»;
+        // примечание — своё у цели или по режиму станции (Zero Export, просюмер, лимит по авизу)
+        const goalEnd = meta.goal && t.nGoal[meta.goal] && GOAL_SHORT[lang][meta.goal];
+        if (goalEnd) {
+            const g = t.nGoal[meta.goal];
+            const toGrid = meta.goal === "grid_sale" || meta.goal === "arbitrage";
+            nodes.push(node(toGrid ? "grid" : home ? "home" : "biz", g[0], GOAL_SHORT[lang][meta.goal], meta.goal === "grid_sale" ? limit || g[1] : g[1] || modeNote));
+        } else {
+            nodes.push(modeKey
+                ? node(home ? "home" : "biz", end[0], end[1], modeNote)
+                : node(home ? "home" : "biz", end[0], end[1], limit));
+        }
 
         // цена: итог крупно, части (блоки A/B или листы с вариантами BESS), цена за кВтп
         let hero, heroSuffix = "", rows;
@@ -515,7 +544,9 @@
 
         // что входит — коротко по договору NEBRECA; подробно — «Cine ce face» на следующих страницах.
         // «Nu este inclus» не печатаем: отпугивает клиента (решение 2026-11-02), границы работ — в договоре
-        const inc = [...t.inc, t.incGrid + (modeKey === "netb" ? t.incProsumer : ""), ...t.incServ];
+        // договор просюмера — только когда излишки идут в сеть по facturare netă: не при «Продаже в сеть» и Zero Export (2026-12-03)
+        const prosumer = modeKey === "netb" && !["grid_sale", "zero_export"].includes(meta.goal);
+        const inc = [...t.inc, t.incGrid + (prosumer ? t.incProsumer : ""), ...t.incServ];
 
         // offer-info-line в конце — точка разреза toCanvas: на A4 обложка занимает ровно лист, таблица — со второго
         return `

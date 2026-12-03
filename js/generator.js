@@ -542,14 +542,20 @@
         let pvAcKw = 0;
         let hybridAdded = false;
         if (hasPv) {
-            const panels = Math.ceil(pvKwp * 1000 / N.panelWp);
+            // модель LONGi из шага ① (2026-12-03): её мощность и название; иначе — типовая панель из норм базы ставок.
+            // Цена — та же ставка за Вт × мощность панели
+            const pm = window.RATEBOOK.panels ? window.RATEBOOK.panels.get(input.panelModel) : null;
+            const panelWp = pm ? pm.w : N.panelWp;
+            const panels = Math.ceil(pvKwp * 1000 / panelWp - 1e-9);
             add("pv_module_wp", panels, {
-                unitCost: netMdl("pv_module_wp") * N.panelWp,
+                unitCost: netMdl("pv_module_wp") * panelWp,
                 unit: "buc",
-                name: `Panou fotovoltaic TOPCon ${N.panelWp} Wp (Tier 1)`,
-                nameRu: `Панель PV TOPCon ${N.panelWp} Вт`
+                name: pm ? pm.ro : `Panou fotovoltaic TOPCon ${panelWp} Wp (Tier 1)`,
+                nameRu: pm ? pm.ru : `Панель PV TOPCon ${panelWp} Вт`
             });
             info.panels = panels;
+            info.panelWp = panelWp;
+            info.panelModel = pm ? pm.id : "";
             // выработка — осторожная база 1 100 кВт·ч на кВтп панелей (решение пользователя 2026-11-04,
             // было 1 350 из базы ставок): ожидания не завышаем, превышение клиенту приятно
             info.pvAnnualKwh = Math.round(pvKwp * YIELD_KWH_PER_KWP);

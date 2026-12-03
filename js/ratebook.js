@@ -268,3 +268,56 @@ window.RATEBOOK.equipment = (function () {
     Object.values(out).filter(e => e.fam === "sigen" && e.kind === "inv").forEach(e => { e.backup = / Backup$/.test(e.model); });
     return out;
 })();
+
+// =========================================
+// СОЛНЕЧНЫЕ ПАНЕЛИ ПО МОДЕЛЯМ — LONGi 600–700 Вт (2026-12-03, запрос пользователя)
+// Цен здесь нет: панель считается по ставке pv_module_wp (за Вт) × мощность модели.
+// Выбор в шаге ① меняет мощность одной панели, их число и название в оффере и на схеме.
+// Источник: даташиты LONGi (eu.longi.com/support-and-resources/product-datasheets, 2026-12-03);
+// Hi-MO 7 LR8-66HGD / LR7-72HGD — даташиты 595~625M (на сайте LONGi EU их уже нет, у дистрибьюторов есть).
+// Не вошли: 600 Вт LR5-72HTH (Hi-MO 6), LR7-72HTH(F), исполнения Anti-Glare (тот же код модели),
+// Hi-MO X12 (pre-production) и LR9-66HYD 730~760M (больше 700 Вт).
+// =========================================
+window.RATEBOOK.panels = (function () {
+    // код модели, серия ("" — не указываем: на сайте LONGi разночтения), технология, bi — двусторонняя / mono,
+    // исполнение, мощность от и до (Вт, шаг 5)
+    const rows = [
+        ["LR8-66HGD", "Hi-MO 7", "n-type HPDC", "bi", "", 600, 625],
+        ["LR7-72HGD", "Hi-MO 7", "n-type HPDC", "bi", "", 600, 625],
+        ["LR7-72HYD", "Hi-MO 9", "HPBC 2.0", "bi", "", 625, 660],
+        ["LR8-66HYD", "Hi-MO 9", "HPBC 2.0", "bi", "", 635, 670],
+        ["LR7-72HVH", "Hi-MO X10", "HPBC 2.0", "mono", "", 640, 670],
+        ["LR7-72HVHF", "Hi-MO X10", "HPBC 2.0", "mono", "dust", 640, 670],
+        ["LR7-72HVD", "Hi-MO X10", "HPBC 2.0", "bi", "", 640, 670],
+        ["LR7-72HVDF", "Hi-MO X10", "HPBC 2.0", "bi", "dust", 640, 670],
+        ["LR7-72HVDA", "Hi-MO X10", "HPBC 2.0", "bi", "fire", 640, 670],
+        ["LR8-66HVD", "Hi-MO X10", "HPBC 2.0", "bi", "", 640, 670],
+        ["LR8-66HVDF", "Hi-MO X10", "HPBC 2.0", "bi", "dust", 640, 670],
+        ["LR7-72HJD", "", "HIBC", "bi", "", 665, 690]
+    ];
+    const VAR = { dust: ["anti-praf", "антипыль"], fire: ["rezistent la foc", "огнестойкая"] };
+    const families = rows.map(([code, series, tech, face, variant, from, to]) => {
+        const watts = [];
+        for (let w = from; w <= to; w += 5) watts.push(w);
+        const faceRo = face === "bi" ? "bifacial" : "monofacial", faceRu = face === "bi" ? "двусторонняя" : "односторонняя";
+        // в списке шага ① код модели — первым: на телефоне хвост названия обрезается
+        const label = `${code} — ${series ? series + ", " : ""}${faceRu}${variant ? ", " + VAR[variant][1] : ""}, ${from}–${to} Вт`;
+        return { code, series, tech, face, variant, from, to, watts, label, faceRo, faceRu };
+    });
+    // «LR8-66HGD-620M» → { id, code, w, ro, ru } или null, если такой модели нет в списке
+    function get(id) {
+        const m = String(id || "").match(/^(LR\d-\d\d[A-Z]+)-(\d{3})M$/);
+        if (!m) return null;
+        const f = families.find(x => x.code === m[1]);
+        const w = Number(m[2]);
+        if (!f || !f.watts.includes(w)) return null;
+        const v = f.variant ? VAR[f.variant] : null;
+        const model = `${f.code}-${w}M`;
+        return {
+            id: model, code: f.code, w, series: f.series, tech: f.tech, face: f.face,
+            ro: `Panou fotovoltaic LONGi ${model} (${w} Wp, ${f.series ? f.series + ", " : ""}${f.faceRo}${v ? ", " + v[0] : ""}, Tier 1)`,
+            ru: `Панель PV LONGi ${model} (${w} Вт, ${f.series ? f.series + ", " : ""}${f.faceRu}${v ? ", " + v[1] : ""}, Tier 1)`
+        };
+    }
+    return { families, get };
+})();
