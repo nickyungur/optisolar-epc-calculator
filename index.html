@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
 <meta name="robots" content="noindex, nofollow, noarchive">
 <title>OptiSolar · Калькулятор КП</title>
-<link rel="stylesheet" href="css/app.css?v=20261105-d2">
+<link rel="stylesheet" href="css/app.css?v=20261203-1">
 <script src="https://telegram.org/js/telegram-web-app.js"></script>
 </head>
 <body>
@@ -65,9 +65,10 @@
       <div class="grid3">
         <div class="field" data-show="pv"><label for="pvKwp">Мощность панелей, кВтп</label><input id="pvKwp" inputmode="decimal" value="0"></div>
         <div class="field" data-show="inverter"><label for="inverterKw">Мощность инвертора, кВт</label><input id="inverterKw" inputmode="decimal" value="0" placeholder="Авто"></div>
+        <div class="field field-wide" data-show="pv-gen"><label for="panelFamily">Панели</label><div class="money-input"><select id="panelFamily" aria-label="Модель панели"></select><select id="panelWp" aria-label="Мощность панели"></select></div></div>
         <div class="field field-wide" data-show="pv"><label for="pricePerKwp">Цена за кВтп</label><div class="money-input"><input id="pricePerKwp" inputmode="decimal" value="0" placeholder="По смете"><select id="pricePerKwpCurrency" aria-label="Валюта цены за кВтп, с TVA или без"><option value="MDL:gross">MDL с TVA</option><option value="MDL:net">MDL без TVA</option><option value="EUR:gross">EUR с TVA</option><option value="EUR:net">EUR без TVA</option></select></div><p class="hint price-hint" id="pricePerKwpHint"></p></div>
         <div class="field" data-show="pv"><label for="powerIncreasePrice">Опционально: увеличение мощности, MDL</label><input id="powerIncreasePrice" inputmode="decimal" value="0" placeholder="0"></div>
-        <div class="field" data-show="bess-power"><label for="bessKw">BESS, кВт</label><input id="bessKw" inputmode="decimal" value="500"></div>
+        <div class="field" data-show="bess-power"><label for="bessKw">BESS, кВт</label><input id="bessKw" inputmode="decimal" value="500"><label class="check check-sub" id="bessKwAutoBox" hidden><input type="checkbox" id="bessKwAuto"> <span id="bessKwAutoText">= инверторы СЭС</span></label></div>
         <div class="field" data-show="bess"><label for="bessKwh">BESS, кВт·ч</label><input id="bessKwh" inputmode="decimal" value="1000"></div>
         <div class="field field-wide" data-show="bess"><label for="bessPrice">Цена BESS</label><div class="money-input money-input-3"><input id="bessPrice" inputmode="decimal" value="0" placeholder="По смете"><select id="bessPriceUnit" aria-label="За что цена BESS"><option value="kw">за кВт</option><option value="kwh">за кВт·ч</option></select><select id="bessPriceCurrency" aria-label="Валюта цены BESS, с TVA или без"><option value="MDL:gross">MDL с TVA</option><option value="MDL:net">MDL без TVA</option><option value="EUR:gross">EUR с TVA</option><option value="EUR:net">EUR без TVA</option></select></div><p class="hint price-hint" id="bessPriceHint"></p></div>
         <div class="field" data-show="bess-power"><label for="exportLimitKw">Лимит выдачи по авизу, кВт</label><input id="exportLimitKw" inputmode="decimal" placeholder="Нет / не знаю"></div>
@@ -125,7 +126,7 @@
         <div class="field" data-show="fence"><label for="fenceM">Ограждение, м</label><input id="fenceM" inputmode="decimal" placeholder="Авто"></div>
       </div>
       <label class="check" data-show="zero"><input type="checkbox" id="zeroExport"> Zero Export (без выдачи в сеть)</label>
-      <p class="note">Мощность инвертора задаётся отдельно; 0 — автоматический подбор. Для домашней системы с аккумулятором отдельного поля мощности BESS нет: она берётся от гибридного инвертора, подобранного по ёмкости батареи и доступным типоразмерам. Цена за кВтп (с TVA или без — выбор рядом с валютой) задаёт бюджет СЭС: строки сметы меняются пропорционально, строки с ручным коэффициентом не трогаются. Под полем — цена по ставкам и безубыточная. Если цена 0, остаётся расчёт по ставкам. Цена BESS (за кВт или за кВт·ч) так же подгоняет позиции накопителя; у каждого варианта BESS она своя. Смена мощности, системы или напряжения пересобирает позиции, но ручные правки строк остаются; если количество задано вручную, а расчёт по новой мощности другой, — предупреждение в итоге. Лимит выдачи по авизу: мощность BESS (PCS) должна быть не меньше его. Ограждение (бизнес: наземная СЭС, BESS на площадке): пусто — длина по площади парка или площадки, своё число — свои метры, 0 — без забора и камер; на каждые 100 м — точка видеонаблюдения со столбом и прожектором.</p>
+      <p class="note">Мощность инвертора задаётся отдельно; 0 — автоматический подбор. Для домашней системы с аккумулятором отдельного поля мощности BESS нет: она берётся от гибридного инвертора, подобранного по ёмкости батареи и доступным типоразмерам. Цена за кВтп (с TVA или без — выбор рядом с валютой) задаёт бюджет СЭС: строки сметы меняются пропорционально, строки с ручным коэффициентом не трогаются. Под полем — цена по ставкам и безубыточная. Если цена 0, остаётся расчёт по ставкам. Цена BESS (за кВт или за кВт·ч) так же подгоняет позиции накопителя; у каждого варианта BESS она своя. Смена мощности, системы или напряжения пересобирает позиции, но ручные правки строк остаются; если количество задано вручную, а расчёт по новой мощности другой, — предупреждение в итоге. Лимит выдачи по авизу: мощность BESS (PCS) должна быть не меньше его. «СЭС + BESS» у бизнеса: галочка «= инверторы СЭС» ставит мощность BESS равной инверторам листа СЭС; снять — своё число. Панели: серия LONGi и мощность меняют число панелей и название в оффере, цена — та же ставка за Вт. Ограждение (бизнес: наземная СЭС, BESS на площадке): пусто — длина по площади парка или площадки, своё число — свои метры, 0 — без забора и камер; на каждые 100 м — точка видеонаблюдения со столбом и прожектором.</p>
     </div>
 
     <!-- ② КЛИЕНТ -->
@@ -377,11 +378,11 @@
 <script src="js/data.js"></script>
 <script src="js/calculator.js"></script>
 <script src="js/logo.js"></script>
-<script src="js/ratebook.js?v=20261125-c1"></script>
-<script src="js/generator.js?v=20261125-c1"></script>
+<script src="js/ratebook.js?v=20261203-2"></script>
+<script src="js/generator.js?v=20261203-1"></script>
 <script src="js/references.js?v=20261030-w2"></script>
-<script src="js/offer.js?v=20261105-d1"></script>
+<script src="js/offer.js?v=20261203-1"></script>
 <script src="js/sync.js?v=20261026-1"></script>
-<script src="js/main.js?v=20261110-s3"></script>
+<script src="js/main.js?v=20261203-2"></script>
 </body>
 </html>
