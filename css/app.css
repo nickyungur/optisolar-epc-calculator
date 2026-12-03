@@ -547,3 +547,6 @@ body.no-scroll { overflow: hidden; }
 .offer-block-total > span:first-child { margin-right: auto; font-weight: 800; color: #1f2328; }
 .offer-block-total b { font-weight: 700; color: #1f2328; }
 .offer-block-total strong { font-size: 14px; font-weight: 800; color: #1f2328; white-space: nowrap; }
+/* галочка под полем «BESS, кВт» — = инверторы СЭС (2026-12-03) */
+.check.check-sub { margin: 6px 0 0; font-size: 13px; color: var(--muted); }
+input[readonly] { background: var(--bg); color: var(--muted); }
