@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
 <meta name="robots" content="noindex, nofollow, noarchive">
 <title>OptiSolar · Калькулятор КП</title>
-<link rel="stylesheet" href="css/app.css?v=20261203-1">
+<link rel="stylesheet" href="css/app.css?v=20261211-1">
 <script src="https://telegram.org/js/telegram-web-app.js"></script>
 </head>
 <body>
@@ -272,6 +272,8 @@
       <ul id="alerts" class="alerts" hidden></ul>
       <div class="sum-row">
         <div class="sum-total"><span id="sumLabel">Итого с TVA</span><b id="sumGross">—</b></div>
+        <!-- прогнозируемый заработок листа: цена без TVA − себестоимость − косвенные − риск (только для менеджера, в оффер не идёт) -->
+        <div class="sum-total sum-earn" title="Цена без TVA минус себестоимость, косвенные расходы и риск"><span>Заработок<em class="earn-pct" id="sumEarnPct"></em></span><b id="sumEarn">—</b></div>
         <span class="pill" id="marginPill">—</span>
         <div class="chips cur-chips" data-name="currency">
           <button type="button" data-value="MDL" class="on">MDL</button>
@@ -384,6 +386,6 @@
 <script src="js/references.js?v=20261030-w2"></script>
 <script src="js/offer.js?v=20261203-1"></script>
 <script src="js/sync.js?v=20261026-1"></script>
-<script src="js/main.js?v=20261210-2"></script>
+<script src="js/main.js?v=20261211-1"></script>
 </body>
 </html>

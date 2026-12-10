@@ -682,6 +682,10 @@
         const m = result.effectiveMargin;
         $("marginPill").textContent = "маржа " + m.toFixed(1).replace(".", ",") + "%";
         $("marginPill").className = "pill " + (m < 0 ? "bad" : m < MARGIN_MIN ? "warn" : "ok");
+        // заработок листа отдельной суммой в плашке итога (2026-12-11)
+        $("sumEarn").textContent = fmt0(cv(result.profit)) + " " + c;
+        $("sumEarnPct").textContent = " · " + m.toFixed(1).replace(".", ",") + "%";
+        $("sumEarn").parentElement.className = "sum-total sum-earn " + (m < 0 ? "bad" : m < MARGIN_MIN ? "warn" : "ok");
         const per = [];
         const two = hasTwoBlocks(last.items);
         if (two) {
