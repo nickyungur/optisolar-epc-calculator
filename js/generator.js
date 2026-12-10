@@ -96,7 +96,8 @@
     // Модели куплены в Молдове — в «импорт и таможня» не входят.
     // =========================================
     // Sigenergy — только выбором бренда: в «Авто» не участвует (2026-11-10)
-    const BRAND_FAMS = { auto: ["luna", "lv", "hv", "grid"], huawei: ["luna", "grid"], solis: ["lv", "hv"], sigen: ["sigen"], market: [] };
+    // KSTAR — тоже только выбором бренда (2026-12-10): прайс из Роттердама, к цене добавляются доставка и таможня
+    const BRAND_FAMS = { auto: ["luna", "lv", "hv", "grid"], huawei: ["luna", "grid"], solis: ["lv", "hv"], sigen: ["sigen"], kstar: ["kstar"], market: [] };
     // Инвертор может быть до 5% меньше расчётной мощности (панели ÷ 1,15): перегруз DC/AC до ≈ 1,2
     const KW_TOL = 0.95;
 
@@ -283,6 +284,112 @@
         return out;
     }
 
+    // KSTAR C&I (бренд «KSTAR», 2026-12-10): гибриды KAC40/50/125DP2 (PV + батарея + резерв), к каждому — не больше
+    // одного батарейного шкафа из совместимых (поле inv модели шкафа — комплекты прайса KSTAR: KAC40 — BC80;
+    // KAC50 — BC100/107/120; KAC125 — BC200…BC260, BC260DLE, BIS260E; BIS260E для помещений — только вручную).
+    // Шкафы одной модели; мощность пары —
+    // меньшее из инвертора и 0,5C шкафа. Шкафы стоят отдельно, на фундаменте — топология «cabinet».
+    // Лист СЭС на KSTAR — гибриды KAC без батарей. Лист BESS на KSTAR рядом с ним (pvSigen — его инверторы):
+    // шкафы садятся на совместимые инверторы СЭС, свои инверторы — только на недостающие шкафы.
+    // Выбор: самый дешёвый вариант (шкафы + свои инверторы); выбранные вручную инвертор и шкаф его ограничивают.
+    const fmtNum = x => String(round2(x)).replace(".", ",");
+    function selectKstar(p, out, inv, chosenInv, chosenBat) {
+        if (p.seg !== "biz") {
+            if (p.hasPv || p.hasBess) out.warnings.push("KSTAR C&I — только для бизнеса (3 фазы): посчитано по рыночной ставке.");
+            return out;
+        }
+        const bess = p.hasBess && p.sigenBess;
+        const cabs = eqAll().filter(e => e.fam === "kstar" && e.kind === "bat" && eqNet(e) > 0).sort((a, b) => a.kwh - b.kwh || eqNet(a) - eqNet(b));
+        if (bess && !cabs.length) out.warnings.push("Нет цен батарейных шкафов KSTAR — накопитель посчитан без KSTAR.");
+        const withBat = bess && cabs.length > 0;
+        if (!withBat && !p.hasPv) return out;
+        out.invOptions = inv.slice();
+        // СЭС без накопителя: гибриды KAC как сетевые инверторы
+        if (!withBat) {
+            const combo = chosenInv
+                ? (n => ({ parts: [{ e: chosenInv, n }], kw: n * chosenInv.kw, units: n, cost: n * eqNet(chosenInv) }))(Math.max(1, Math.ceil(p.pvAcKw * KW_TOL / chosenInv.kw - 1e-9)))
+                : inverterCombo(inv, p.pvAcKw, 999);
+            if (!combo) return out;
+            out.family = "kstar";
+            out.pvInv = combo;
+            return out;
+        }
+        const fits = (i, c) => (c.inv || []).includes(i.id);
+        const pairKw = (i, c) => Math.min(i.kw, c.kwh * (c.cRate || 0.5));
+        const onPv = !p.hasPv ? (p.pvSigen || []).map(x => ({ e: eqGet(x.id), n: Number(x.n) || 0 })).filter(x => x.e && x.e.fam === "kstar" && x.n > 0) : [];
+        const pvUnits = onPv.flatMap(x => Array(x.n).fill(x.e)).sort((a, b) => b.kw - a.kw);
+        const chosenCab = chosenBat && chosenBat.fam === "kstar" && chosenBat.kind === "bat" ? chosenBat : null;
+        // шкаф для помещений (BIS260E) — только выбором вручную
+        const cabList = chosenCab ? [chosenCab] : cabs.filter(c => !c.indoor);
+        const ownList = chosenInv ? [chosenInv] : inv;
+        let best = null;
+        cabList.forEach(c => {
+            const host = pvUnits.filter(i => fits(i, c));
+            const mKwh = Math.max(1, Math.ceil(p.bessKwh / c.kwh - 1e-9));
+            // k шкафов — на инверторы листа СЭС, o — на свои инверторы модели a
+            const tryOwn = a => {
+                let k = Math.min(host.length, mKwh);
+                let o = mKwh - k;
+                if (o > 0 && !a) return;
+                const pow = () => host.slice(0, k).reduce((s, i) => s + pairKw(i, c), 0) + (a ? o * pairKw(a, c) : 0);
+                while (pow() + 1e-9 < p.bessKw * KW_TOL) {
+                    if (k < host.length) k++;
+                    else if (a) o++;
+                    else return;
+                }
+                const m = k + o;
+                const cost = m * eqNet(c) + (a ? o * eqNet(a) : 0);
+                if (!best || cost < best.cost - 0.5 || (Math.abs(cost - best.cost) <= 0.5 && m < best.m)) {
+                    best = { c, a: o > 0 ? a : null, k, o, m, cost, kw: pow() };
+                }
+            };
+            if (host.length) tryOwn(null);
+            ownList.filter(a => fits(a, c)).forEach(tryOwn);
+        });
+        // список шкафов для выбора — подходящие к инверторам расчёта
+        const invIds = new Set([...pvUnits, ...ownList].map(i => i.id));
+        out.batOptions = cabs.filter(c => (c.inv || []).some(id => invIds.has(id))).map(c => ({
+            id: c.id,
+            label: `${eqLabel(c)} ${String(c.kwh).replace(".", ",")} кВт·ч → ${(c.inv || []).map(id => (eqGet(id) || {}).model).filter(Boolean).join(", ")} · ${Math.round(eqNet(c)).toLocaleString("ru-RU")} MDL без TVA`
+        }));
+        if (!best) {
+            const why = chosenCab && chosenInv && !fits(chosenInv, chosenCab) ? `${eqLabel(chosenCab)} не подходит к ${eqLabel(chosenInv)}` : "нет подходящего комплекта инвертор + шкаф";
+            out.warnings.push(`KSTAR: ${why} — накопитель посчитан по рыночной ставке шкафа.`);
+            return out;
+        }
+        const parts = best.a ? [{ e: best.a, n: best.o }] : [];
+        // один лист со СЭС и накопителем: инверторов с батареей не хватает на СЭС — добавить гибриды без шкафов
+        let extra = null;
+        if (p.hasPv) {
+            const kw0 = parts.reduce((s, x) => s + x.n * x.e.kw, 0);
+            const rest = p.pvAcKw * KW_TOL - kw0;
+            if (rest > 1e-9) {
+                extra = inverterCombo(inv, rest / KW_TOL, 999);
+                if (extra) extra.parts.forEach(x => {
+                    const same = parts.find(y => y.e.id === x.e.id);
+                    if (same) same.n += x.n; else parts.push({ ...x });
+                });
+            }
+        }
+        const units = parts.reduce((s, x) => s + x.n, 0);
+        out.family = "kstar";
+        out.hybInv = units ? { parts, kw: parts.reduce((s, x) => s + x.n * x.e.kw, 0), units, cost: parts.reduce((s, x) => s + x.n * eqNet(x.e), 0) } : null;
+        out.battery = { fam: "kstar", parts: [{ e: best.c, n: best.m }], kwh: best.m * best.c.kwh, stacks: best.m, kw: best.kw, cost: best.m * eqNet(best.c) };
+        out.topology = "cabinet";
+        out.pvOnHybrid = !!p.hasPv;
+        out.kstarOnPv = best.k;
+        // инверторов KAC в системе: на листе СЭС и свои — от двух нужен EMS01D
+        out.kstarUnits = pvUnits.length + units;
+        if (best.k) out.warnings.push(`Шкафы KSTAR — на инверторы KAC листа СЭС (${best.k} шт)${best.o ? `, своих инверторов на листе BESS — ${best.o}` : ", своих инверторов на листе BESS нет"}.`);
+        if (best.kw + 1e-9 < p.bessKw * KW_TOL) out.warnings.push(`KSTAR: мощность накопителя ${fmtNum(best.kw)} кВт, а нужно ≈ ${fmtNum(p.bessKw)} кВт.`);
+        const capped = best.c.kwh * (best.c.cRate || 0.5);
+        if ([...pvUnits.slice(0, best.k), ...(best.a ? [best.a] : [])].some(i => capped + 1e-9 < i.kw)) {
+            out.warnings.push(`Шкаф ${eqLabel(best.c)} (0,5C) отдаёт до ${fmtNum(capped)} кВт — меньше мощности инвертора.`);
+        }
+        out.warnings.push("KSTAR — цены EXW/FCA Роттердам без TVA: доставка и таможня — в строке «Доставка импорта и таможня». Сверить срок прайса и наличие с KSTAR.");
+        return out;
+    }
+
     // p: {seg, hasPv, hasBess, pvAcKw, homeKw, bessKw, bessKwh, phases, brand, invChoice, batChoice, smallBiz, cabinetCost, sigenBess, goal}
     // → {hybInv, battery, pvInv, topology, family, invOptions, batOptions, warnings}
     //   hybInv — гибридный инвертор с батареей (дом; малый BESS бизнеса), pvInv — сетевые инверторы СЭС
@@ -300,8 +407,8 @@
         if (chosenBat && !fams.includes(chosenBat.fam)) { chosenBat = null; out.ignoredBat = true; }
         const one = e => ({ parts: [{ e, n: 1 }], kw: e.kw, units: 1, cost: eqNet(e) });
         const tag = x => `${Math.round(x).toLocaleString("ru-RU")} MDL без TVA`;
-        if (brand === "sigen") {
-            selectSigen(p, out, inv, chosenInv, chosenBat);
+        if (brand === "sigen" || brand === "kstar") {
+            (brand === "sigen" ? selectSigen : selectKstar)(p, out, inv, chosenInv, chosenBat);
             const usedS = (c, id) => !!c && c.parts.some(x => x.e.id === id);
             if (chosenInv && !usedS(out.hybInv, chosenInv.id) && !usedS(out.pvInv, chosenInv.id)) out.ignoredInv = true;
             if (chosenBat && !usedS(out.battery, chosenBat.id)) out.ignoredBat = true;
@@ -604,6 +711,20 @@
                 }
                 add("bat_lv_kwh", bessKwh);
                 info.bessKwhInstalled = round2(bessKwh);
+            } else if (topology === "cabinet" && sel.family === "kstar" && sel.battery) {
+                // KSTAR: свои инверторы (если шкафы не на инверторах листа СЭС), шкафы, кабель к каждому шкафу,
+                // счётчик в точке подключения, от двух инверторов KAC — EMS01D. Без цены счётчика — EMS по ставке
+                if (!hybridAdded && sel.hybInv) addCombo(sel.hybInv, "bess");
+                addBattery(sel.battery);
+                const priced = id => { const e = eqGet(id); return e && eqNet(e) > 0 ? e : null; };
+                const cable = priced("kstar-batcable"), meter = priced("kstar-meter"), ems = priced("kstar-ems");
+                if (cable) addEq(cable, sel.battery.stacks, { bessPart: true });
+                if (meter) addEq(meter, 1, { bessPart: true });
+                if (ems && sel.kstarUnits >= 2) addEq(ems, 1, { bessPart: true });
+                if (!meter) add("ems_ci", 1);
+                units = sel.battery.stacks;
+                info.bessKwhInstalled = round2(sel.battery.kwh);
+                info.bessKwInstalled = round2(sel.battery.kw);
             } else if (topology === "cabinet") {
                 // шкафов целыми — для монтажа, фундамента, заземления и рейсов (с запасом)
                 units = Math.max(Math.ceil(bessKwh / N.cabinetKwh - 1e-9), Math.ceil(bessKw / N.cabinetKw - 1e-9));
@@ -639,7 +760,14 @@
         const huaweiInv = [sel.pvInv, sel.hybInv].filter(Boolean).flatMap(c => c.parts).filter(x => x.e.brand === "Huawei");
         const huaweiKw = huaweiInv.reduce((s, x) => s + x.n * x.e.kw, 0);
         const emma = sel.family === "luna" && topology === "home" && !!sel.battery;
-        if (input.zeroExport && topology !== "cabinet" && topology !== "container" && !emma) {
+        // KSTAR без накопителя: счётчик KSTAR, от двух инверторов KAC — EMS01D (2026-12-10)
+        const kstarMeter = sel.family === "kstar" ? eqGet("kstar-meter") : null;
+        if (input.zeroExport && topology !== "cabinet" && topology !== "container" && !emma && kstarMeter && eqNet(kstarMeter) > 0) {
+            addEq(kstarMeter, 1);
+            const kUnits = [sel.pvInv, sel.hybInv].filter(Boolean).reduce((s, c) => s + c.units, 0);
+            const ems = eqGet("kstar-ems");
+            if (kUnits >= 2 && ems && eqNet(ems) > 0) addEq(ems, 1);
+        } else if (input.zeroExport && topology !== "cabinet" && topology !== "container" && !emma) {
             const meter = huaweiKw > 0 && phases === 3 && !mv ? eqGet(huaweiKw > 170 ? "hw-meter-hw" : "hw-meter") : null;
             if (meter && eqNet(meter) > 0) addEq(meter, 1);
             else add("zero_export_kit", 1);
@@ -786,7 +914,9 @@
         // импорт и таможня — отдельно по блокам СЭС и BESS
         ["pv", "bess"].forEach(section => {
             // контейнеры с отдельной строкой доставки (КП) — без импорта 7% (волна 3)
-            const importedCost = items.filter(i => IMPORTED.has(i.rateId) && i.section === section && !(i.rateId === "container_kwh" && hasPrice("bess_freight_kwh")))
+            // модели с пометкой imported (KSTAR, прайс EXW Роттердам) — тоже в импорт
+            const importedEq = id => String(id || "").startsWith("eq:") && !!(eqGet(id.slice(3)) || {}).imported;
+            const importedCost = items.filter(i => (IMPORTED.has(i.rateId) || importedEq(i.rateId)) && i.section === section && !(i.rateId === "container_kwh" && hasPrice("bess_freight_kwh")))
                 .reduce((s, i) => s + i.quantity * i.cost, 0);
             if (seg === "biz" && importedCost > 0) {
                 const pct = Number(book.rates.import_pct.price) || 0;
@@ -838,7 +968,14 @@
             if (cableLvM > 0) add("lv_cable_lay_m", cableLvM);
         }
         if (topology === "cabinet") {
-            add("cabinet_install", units);
+            // KSTAR: шкаф только к инвертору листа СЭС — без монтажа инвертора (он в монтаже СЭС)
+            const kOwn = sel.family === "kstar" && sel.hybInv ? sel.hybInv.units : 0;
+            const kName = sel.family === "kstar" && sel.battery
+                ? (hasPv || !kOwn
+                    ? { name: "Montaj și conectare dulap de baterii KSTAR la invertor", nameRu: "Монтаж и подключение батарейного шкафа KSTAR к инвертору" }
+                    : { name: "Montaj și conectare invertor hibrid KSTAR și dulap de baterii", nameRu: "Монтаж и подключение гибридного инвертора KSTAR и батарейного шкафа" })
+                : {};
+            add("cabinet_install", units, kName);
             if (cableLvM > 0) add("lv_cable_lay_m", cableLvM * runs);
         }
         if (topology === "container") add("bess_install_mwh", bessKwh / 1000);
@@ -908,13 +1045,16 @@
             battery: sel.battery ? lbl(sel.battery.parts) + ` = ${String(round2(sel.battery.kwh)).replace(".", ",")} кВт·ч` : "",
             invOptions: sel.invOptions.map(opt),
             batOptions: sel.batOptions,
-            level: (book.equipmentLevels || {})[book.equipmentLevel || "angro"] || "",
-            source: book.equipmentSource || "прайс дистрибьютора",
+            // KSTAR — прайс производителя со своими уровнями: Angro = Installer 1, Instalators = Installer 2, Retail = Consumer
+            level: sel.family === "kstar"
+                ? ({ angro: "Installer 1", installer: "Installer 2", retail: "Consumer" })[book.equipmentLevel || "angro"] || ""
+                : (book.equipmentLevels || {})[book.equipmentLevel || "angro"] || "",
+            source: sel.family === "kstar" ? "прайс KSTAR (EUR без TVA, EXW Роттердам)" : book.equipmentSource || "прайс дистрибьютора",
             pricesLoaded: eqAll().some(e => eqNet(e) > 0),
             ignoredInv: !!sel.ignoredInv,
             ignoredBat: !!sel.ignoredBat,
-            // инверторы Sigen листа СЭС — для листа BESS рядом (наборы SigenStack садятся на них)
-            sigenPv: sel.family === "sigen" && sel.pvInv ? sel.pvInv.parts.map(x => ({ id: x.e.id, n: x.n })) : null
+            // инверторы Sigen / KSTAR листа СЭС — для листа BESS рядом (наборы SigenStack и шкафы KSTAR садятся на них)
+            sigenPv: (sel.family === "sigen" || sel.family === "kstar") && sel.pvInv ? sel.pvInv.parts.map(x => ({ id: x.e.id, n: x.n })) : null
         };
 
         return { items, warnings, info };

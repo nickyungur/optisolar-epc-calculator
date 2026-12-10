@@ -483,8 +483,8 @@
         const noFence = state.product === "pv_bess" && state.mount === "ground";
         // лист СЭС в оффере — линия СН, SCADA и сдача СН считаются только на нём (волна 3, сводка 2.3)
         const sharedWithPv = state.product === "pv_bess" && state.pvInOffer !== false;
-        // лист СЭС на Sigen — наборы SigenStack этого варианта садятся на его инверторы, а не на свои
-        const pvSigen = sharedWithPv && state.eqBrand === "sigen" && v.eqBrand === "sigen" ? GEN.generate(genInput("pv")).info.equip.sigenPv : null;
+        // лист СЭС на Sigen (KSTAR) — наборы SigenStack (шкафы KSTAR) этого варианта садятся на его инверторы, а не на свои
+        const pvSigen = sharedWithPv && ["sigen", "kstar"].includes(state.eqBrand) && v.eqBrand === state.eqBrand ? GEN.generate(genInput("pv")).info.equip.sigenPv : null;
         return { ...state, product: "bess", inverterKw: 0, zeroExport: false, noFence, sharedWithPv, pvSigen, bessKw: v.bessKw, bessKwh: v.bessKwh, eqBrand: v.eqBrand || "auto", eqInverter: v.eqInverter || "", eqBattery: v.eqBattery || "" };
     }
     // Переключение листа: поля «BESS, кВт / кВт·ч» показывают вариант этого листа
@@ -724,7 +724,7 @@
     // ---------- предупреждения в итоге (ревизия 2026-10-29: маржа, лимит выдачи, рыночные ставки) ----------
     // bad — красное, warn — жёлтое. Видны всегда, над итогом; в записку КД идут все.
     const MARKET_RATES = ["inv_hybrid", "bat_lv_kwh", "inv_ongrid"];
-    const BRAND_RU = { huawei: "Huawei", solis: "Solis + Dyness", sigen: "Sigenergy" };
+    const BRAND_RU = { huawei: "Huawei", solis: "Solis + Dyness", sigen: "Sigenergy", kstar: "KSTAR" };
     function sheetAlerts(sh, pvAcKw) {
         const out = [];
         const c = curName();
@@ -2184,6 +2184,8 @@
             const p = x.price || {};
             eq[id] = { price: { angro: n(p.angro), installer: n(p.installer), retail: n(p.retail) } };
             if (typeof x.src === "string") eq[id].src = x.src.slice(0, 200);
+            // дата прайса (ММ.ГГГГ или ДД.ММ.ГГГГ) — для пометки «ставка старше N дней» (2026-12-10)
+            if (typeof x.date === "string" && /\d{2}\.\d{4}/.test(x.date)) eq[id].date = x.date.slice(0, 20);
             if (n(x.stackDiscount) != null) eq[id].stackDiscount = n(x.stackDiscount);
         });
         // цены КП поставщиков — только для ставок с пометкой quote в ratebook.js

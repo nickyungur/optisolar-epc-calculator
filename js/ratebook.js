@@ -143,7 +143,7 @@ window.RATEBOOK = {
 };
 
 // =========================================
-// ОБОРУДОВАНИЕ ПО МОДЕЛЯМ — Huawei, Solis, Dyness (прайс дистрибьютора)
+// ОБОРУДОВАНИЕ ПО МОДЕЛЯМ — Huawei, Solis, Dyness, Sigenergy (прайс дистрибьютора), KSTAR (прайс производителя)
 // Цен в этом файле нет: репозиторий публичный. Цены загружаются один раз
 // файлом импорта («Ставки» → «Импорт») и хранятся в облаке Telegram (правки ставок).
 // Без цен модели в подбор не идут — позиции считаются по рыночным ставкам.
@@ -151,7 +151,8 @@ window.RATEBOOK = {
 //       guard — блок резерва; acc — аксессуар (в авто-подборе только счётчик, логгер, донгл).
 // fam:  luna — Huawei + LUNA2000; lv — Solis LV + Dyness LV; hv — Solis HV + Dyness STACK280;
 //       grid — сетевой инвертор без батареи;
-//       sigen — Sigenergy C&I: гибрид M1-HYA / M1-HYB Backup + набор SigenStack (не больше одного на инвертор).
+//       sigen — Sigenergy C&I: гибрид M1-HYA / M1-HYB Backup + набор SigenStack (не больше одного на инвертор);
+//       kstar — KSTAR C&I: гибрид KAC…DP2 + батарейный шкаф (один на инвертор, из совместимых — поле inv).
 // =========================================
 
 window.RATEBOOK.equipmentLevel = "angro";
@@ -220,8 +221,38 @@ window.RATEBOOK.equipment = (function () {
         ["sigen-bat-60", "Sigenergy", "SigenStack BAT 60", "bat", "sigen", 0, 0, 60, 10],
         ["sigen-bat-120", "Sigenergy", "SigenStack BAT 120", "bat", "sigen", 0, 0, 120, 10],
         ["sigen-bat-180", "Sigenergy", "SigenStack BAT 180", "bat", "sigen", 0, 0, 180, 10],
-        ["sigen-bat-253", "Sigenergy", "SigenStack BAT 253", "bat", "sigen", 0, 0, 253, 10]
+        ["sigen-bat-253", "Sigenergy", "SigenStack BAT 253", "bat", "sigen", 0, 0, 253, 10],
+        // KSTAR C&I (2026-12-10): гибриды KAC…DP2 (PV + батарея + резерв), батарейные шкафы LFP, аксессуары.
+        // Цены — прайс KSTAR в EUR без TVA, EXW/FCA Роттердам (в файле импорта); доставка и таможня — строкой импорта
+        ["kstar-kac40", "KSTAR", "KAC40DP2", "inv", "kstar", 3, 40, 0, 5],
+        ["kstar-kac50", "KSTAR", "KAC50DP2", "inv", "kstar", 3, 50, 0, 5],
+        ["kstar-kac125", "KSTAR", "KAC125DP2", "inv", "kstar", 3, 125, 0, 5],
+        ["kstar-bc80", "KSTAR", "BC80DE2A", "bat", "kstar", 0, 0, 80.38, 5],
+        ["kstar-bc100", "KSTAR", "BC100DE2A", "bat", "kstar", 0, 0, 100.48, 5],
+        ["kstar-bc107", "KSTAR", "BC107DE2", "bat", "kstar", 0, 0, 107.52, 5],
+        ["kstar-bc120", "KSTAR", "BC120DE2A", "bat", "kstar", 0, 0, 120.57, 5],
+        ["kstar-bc200", "KSTAR", "BC200DE2A", "bat", "kstar", 0, 0, 200.95, 5],
+        ["kstar-bc215", "KSTAR", "BC215DE2", "bat", "kstar", 0, 0, 215.04, 5],
+        ["kstar-bc220", "KSTAR", "BC220DE2A", "bat", "kstar", 0, 0, 221.05, 5],
+        ["kstar-bc233", "KSTAR", "BC233DE2", "bat", "kstar", 0, 0, 232.96, 5],
+        ["kstar-bc240", "KSTAR", "BC240DE2A", "bat", "kstar", 0, 0, 241.15, 5],
+        ["kstar-bc260", "KSTAR", "BC260DE2A", "bat", "kstar", 0, 0, 261.24, 5],
+        ["kstar-bc260l", "KSTAR", "BC260DLE", "bat", "kstar", 0, 0, 261.24, 5],
+        ["kstar-bis260", "KSTAR", "BIS260E", "bat", "kstar", 0, 0, 260, 5],
+        ["kstar-batcable", "KSTAR", "cablu baterie", "acc", "", 0, 0, 0, 5],
+        ["kstar-ems", "KSTAR", "EMS01D", "acc", "", 0, 0, 0, 5],
+        ["kstar-meter", "KSTAR", "Smart Meter", "acc", "", 3, 0, 0, 5],
+        ["kstar-sts100", "KSTAR", "STS100", "acc", "", 3, 100, 0, 5],
+        ["kstar-sts250", "KSTAR", "STS250", "acc", "", 3, 250, 0, 5]
     ];
+    // KSTAR: шкаф → совместимые инверторы (комплекты прайса KSTAR), охлаждение и исполнение
+    const KSTAR_CAB = {
+        "kstar-bc80": [["kstar-kac40"], "air"], "kstar-bc100": [["kstar-kac50"], "air"], "kstar-bc107": [["kstar-kac50"], "air"],
+        "kstar-bc120": [["kstar-kac50"], "air"], "kstar-bc200": [["kstar-kac125"], "air"], "kstar-bc215": [["kstar-kac125"], "air"],
+        "kstar-bc220": [["kstar-kac125"], "air"], "kstar-bc233": [["kstar-kac125"], "air"], "kstar-bc240": [["kstar-kac125"], "air"],
+        "kstar-bc260": [["kstar-kac125"], "air"], "kstar-bc260l": [["kstar-kac125"], "liquid"], "kstar-bis260": [["kstar-kac125"], "indoor"]
+    };
+    const KSTAR_COOL = { air: ["răcire cu aer", "воздушное охлаждение"], liquid: ["răcire cu lichid, IP54", "жидкостное охлаждение, IP54"], indoor: ["pentru interior, IP21", "для помещений, IP21"] };
     const ph = (p, ro) => p === 1 ? (ro ? "monofazat" : "1 фаза") : (ro ? "trifazat" : "3 фазы");
     const names = (r) => {
         const [id, brand, model, kind, fam, phases, kw, kwh] = r;
@@ -232,6 +263,19 @@ window.RATEBOOK.equipment = (function () {
             const mods = Math.round(kwh / 12.06);
             return [`Baterie ${brand} ${model} (${mods} × BAT 12.0, ${kwhRo} kWh, LiFePO4)`, `Батарея ${brand} ${model} (${mods} × BAT 12.0, ${kwhRo} кВт·ч, LiFePO4)`];
         }
+        // KSTAR: шкаф LFP со своим охлаждением; аксессуары — по id
+        if (kind === "bat" && fam === "kstar") {
+            const cool = KSTAR_COOL[(KSTAR_CAB[id] || [])[1]] || ["", ""];
+            return [`Dulap de baterii ${brand} ${model} (${kwhRo} kWh, LiFePO4, ${cool[0]})`, `Батарейный шкаф ${brand} ${model} (${kwhRo} кВт·ч, LiFePO4, ${cool[1]})`];
+        }
+        const kstarAcc = {
+            "kstar-batcable": ["Cablu de conectare baterie – invertor KSTAR", "Кабель подключения батарейного шкафа к инвертору KSTAR"],
+            "kstar-ems": ["Modul de comunicare KSTAR EMS01D (funcționare în paralel a invertoarelor)", "Коммуникационный бокс KSTAR EMS01D (параллельная работа инверторов)"],
+            "kstar-meter": ["Contor inteligent trifazat KSTAR (la punctul de racordare)", "Трёхфазный смарт-счётчик KSTAR (в точке подключения)"],
+            "kstar-sts100": ["Dulap de comutare automată KSTAR STS100 (rețea / autonom)", "Шкаф автоматического переключения KSTAR STS100 (сеть / автономия)"],
+            "kstar-sts250": ["Dulap de comutare automată KSTAR STS250 (rețea / autonom)", "Шкаф автоматического переключения KSTAR STS250 (сеть / автономия)"]
+        }[id];
+        if (kstarAcc) return kstarAcc;
         if (kind === "inv" && fam === "grid") return [`Invertor on-grid ${brand} ${model} (${kw} kW, trifazat)`, `Сетевой инвертор ${brand} ${model} (${kw} кВт, 3 фазы)`];
         if (kind === "inv") return [`Invertor hibrid ${brand} ${model} (${kw} kW, ${ph(phases, true)})`, `Гибридный инвертор ${brand} ${model} (${kw} кВт, ${ph(phases)})`];
         if (kind === "bat" && fam === "luna") return [`Modul baterie ${brand} ${model} (${kwhRo} kWh, LiFePO4)`, `Батарейный модуль ${brand} ${model} (${kwhRo} кВт·ч, LiFePO4)`];
@@ -266,6 +310,17 @@ window.RATEBOOK.equipment = (function () {
     out["dyness-stack"].perStack = 15;
     // Sigen M1: серия HYB Backup — резерв; на инвертор 4–21 модулей BAT 12.0, то есть один набор SigenStack (даташит M1-HYA)
     Object.values(out).filter(e => e.fam === "sigen" && e.kind === "inv").forEach(e => { e.backup = / Backup$/.test(e.model); });
+    // KSTAR: прайс в EUR без TVA, поставка из Роттердама (imported — в «Доставка импорта и таможня»);
+    // шкаф — на один инвертор из списка inv, разряд 0,5C: мощность пары — меньшее из инвертора и 0,5 × кВт·ч
+    Object.entries(out).filter(([id]) => id.startsWith("kstar-")).forEach(([id, e]) => {
+        e.cur = "EUR";
+        e.vat = "excl";
+        e.imported = true;
+        e.date = "04.2026";
+        if (KSTAR_CAB[id]) { e.inv = KSTAR_CAB[id][0]; e.cRate = 0.5; }
+        // BIS260E — для помещений (IP21): в авто-подбор не идёт, только выбором в списке
+        if (KSTAR_CAB[id] && KSTAR_CAB[id][1] === "indoor") e.indoor = true;
+    });
     return out;
 })();
 
