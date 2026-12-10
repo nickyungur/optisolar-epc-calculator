@@ -1,11 +1,11 @@
 {
   "src": "BNM",
-  "date": "09.12.2026",
-  "iso": "2026-12-09",
-  "EUR": 20.1454,
-  "USD": 18.5843,
-  "RON": 3.7667,
-  "UAH": 0.4122,
-  "fetched_at": "2026-12-09T17:54:21Z",
-  "url": "https://www.bnm.md/ro/official_exchange_rates?get_xml=1&date=09.12.2026"
+  "date": "10.12.2026",
+  "iso": "2026-12-10",
+  "EUR": 20.1504,
+  "USD": 18.5359,
+  "RON": 3.7673,
+  "UAH": 0.4102,
+  "fetched_at": "2026-12-10T00:08:12Z",
+  "url": "https://www.bnm.md/ro/official_exchange_rates?get_xml=1&date=10.12.2026"
 }
