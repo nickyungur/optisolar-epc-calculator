@@ -474,18 +474,38 @@
         return state.bessVariants.length > 1 ? `BESS ${i + 1}` : "BESS";
     }
     const sheetInOffer = id => id === "pv" ? state.pvInOffer !== false : isBessSheet(id) ? store(id).inOffer !== false : true;
+    // Бизнес «СЭС + BESS» на гибридах Sigen / KSTAR (решение пользователя 2026-12-10): накопитель садится на инверторы СЭС,
+    // отдельных инверторов у него нет. Лист СЭС на «Авто» рядом с вариантом BESS (в оффере) на Sigen или KSTAR берёт тот же бренд
+    const HYB_BRANDS = ["sigen", "kstar"];
+    function pvBrand() {
+        const own = state.eqBrand || "auto";
+        if (own !== "auto" || state.product !== "pv_bess") return own;
+        const v = (state.bessVariants || []).find(x => x.inOffer !== false && HYB_BRANDS.includes(x.eqBrand));
+        return v ? v.eqBrand : "auto";
+    }
     function genInput(sheet) {
-        // СЭС и вариант BESS на Sigen — СЭС садится на гибриды Sigen, их серия — по цели (2026-11-10)
-        if (sheet === "pv") return { ...state, product: "pv", pvForBess: state.product === "pv_bess" && (state.bessVariants || []).some(v => v.eqBrand === "sigen") };
+        if (sheet === "pv") {
+            const brand = pvBrand();
+            const near = state.product === "pv_bess" ? (state.bessVariants || []).filter(v => v.inOffer !== false && v.eqBrand === brand) : [];
+            return {
+                ...state, product: "pv", eqBrand: brand,
+                // СЭС и вариант BESS на Sigen — СЭС садится на гибриды Sigen, их серия — по цели (2026-11-10)
+                pvForBess: state.product === "pv_bess" && (state.bessVariants || []).some(v => v.eqBrand === "sigen"),
+                // ёмкость вариантов BESS на том же гибриде: инверторов СЭС — столько, чтобы их батареи на них поместились
+                pvBess: HYB_BRANDS.includes(brand) ? near.map(v => ({ kwh: v.bessKwh, kw: v.bessKwAuto ? 0 : v.bessKw, bat: v.eqBattery || "" })) : null,
+                pvBrandAuto: brand !== (state.eqBrand || "auto")
+            };
+        }
         if (!isBessSheet(sheet)) return state;
         const v = store(sheet);
         // накопитель внутри наземного парка — забор и камеры уже на листе СЭС
         const noFence = state.product === "pv_bess" && state.mount === "ground";
         // лист СЭС в оффере — линия СН, SCADA и сдача СН считаются только на нём (волна 3, сводка 2.3)
         const sharedWithPv = state.product === "pv_bess" && state.pvInOffer !== false;
-        // лист СЭС на Sigen (KSTAR) — наборы SigenStack (шкафы KSTAR) этого варианта садятся на его инверторы, а не на свои
-        const pvSigen = sharedWithPv && ["sigen", "kstar"].includes(state.eqBrand) && v.eqBrand === state.eqBrand ? GEN.generate(genInput("pv")).info.equip.sigenPv : null;
-        return { ...state, product: "bess", inverterKw: 0, zeroExport: false, noFence, sharedWithPv, pvSigen, bessKw: v.bessKw, bessKwh: v.bessKwh, eqBrand: v.eqBrand || "auto", eqInverter: v.eqInverter || "", eqBattery: v.eqBattery || "" };
+        // лист СЭС на Sigen (KSTAR) — наборы SigenStack (шкафы KSTAR) этого варианта садятся только на его инверторы
+        const brand = sharedWithPv ? pvBrand() : "";
+        const pvSigen = HYB_BRANDS.includes(brand) && v.eqBrand === brand ? GEN.generate(genInput("pv")).info.equip.sigenPv : null;
+        return { ...state, product: "bess", inverterKw: 0, zeroExport: false, noFence, sharedWithPv, pvSigen, pvBrand: brand, bessKw: v.bessKw, bessKwh: v.bessKwh, eqBrand: v.eqBrand || "auto", eqInverter: v.eqInverter || "", eqBattery: v.eqBattery || "" };
     }
     // Переключение листа: поля «BESS, кВт / кВт·ч» показывают вариант этого листа
     function selectSheet(id) {

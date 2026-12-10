@@ -196,14 +196,18 @@
         return best;
     }
 
+    const fmtNum = x => String(round2(x)).replace(".", ",");
+
     // Sigenergy C&I (бренд «Sigenergy», 2026-11-10): гибриды M1 50–125 кВт, СЭС садится на них же.
     // Серия: цель «Резерв» — HYB Backup, иначе HYA; выбранный вручную инвертор задаёт модель и серию.
     // Батарея — наборы SigenStack, не больше одного на инвертор (4–21 модулей BAT 12.0, даташит M1-HYA):
     // ёмкость больше 253 кВт·ч × инверторы — инверторов больше. Наборы одного размера; при резерве — на каждом инверторе.
     // Накопитель — только 0,4 кВ или до порога контейнеров (sigenBess); иначе BESS считается как без бренда, СЭС — на HYA.
     // Бизнес «СЭС + BESS» — два листа. Лист СЭС на Sigen (pvForBess — рядом вариант BESS на Sigen): серия — по цели.
-    // Лист BESS на Sigen рядом с листом СЭС на Sigen (pvSigen — его инверторы): наборы садятся на них,
-    // свои инверторы — только на то, чего им не хватает (иначе инверторы попали бы в оффер дважды).
+    // Лист BESS на Sigen рядом с листом СЭС на Sigen (pvSigen — его инверторы): наборы садятся только на них,
+    // своих инверторов у листа BESS нет (решение пользователя 2026-12-10: мощность BESS — инверторы СЭС, отдельных
+    // инверторов не ставим). Лист СЭС рядом с такими вариантами (pvBess — их ёмкость) берёт инверторов не меньше,
+    // чем наборов на самый ёмкий вариант: на инвертор — один набор.
     function selectSigen(p, out, inv, chosenInv, chosenBat) {
         if (p.seg !== "biz") {
             if (p.hasPv || p.hasBess) out.warnings.push("Sigenergy C&I — только для бизнеса (3 фазы, от 50 кВт): посчитано по рыночной ставке.");
@@ -214,14 +218,17 @@
         if (bess && !sets.length) out.warnings.push("Нет цен наборов SigenStack — накопитель посчитан без Sigen.");
         const withBat = bess && sets.length > 0;
         if (!withBat && !p.hasPv) return out;
-        const onPv = withBat && !p.hasPv ? (p.pvSigen || []).map(x => ({ e: eqGet(x.id), n: Number(x.n) || 0 })).filter(x => x.e && x.n > 0) : [];
-        const pvKw = onPv.reduce((s, x) => s + x.n * x.e.kw, 0);
+        const onPv = withBat && !p.hasPv ? (p.pvSigen || []).map(x => ({ e: eqGet(x.id), n: Number(x.n) || 0 })).filter(x => x.e && x.e.fam === "sigen" && x.n > 0) : [];
+        const hostOnly = onPv.length > 0;
         const pvUnits = onPv.reduce((s, x) => s + x.n, 0);
         const backup = chosenInv ? !!chosenInv.backup : onPv.length ? !!onPv[0].e.backup : (withBat || p.pvForBess) && p.goal === "backup";
         const cands = inv.filter(e => !!e.backup === backup);
         const need = Math.max(withBat ? p.bessKw : 0, p.hasPv ? p.pvAcKw : 0);
         const maxSet = sets.length ? sets[sets.length - 1].kwh : 0;
         const minUnits = withBat ? Math.max(1, Math.ceil(p.bessKwh / maxSet - 1e-9)) : 1;
+        // лист СЭС: наборов на самый ёмкий вариант BESS рядом (выбранный там набор или самый большой)
+        const setOf = b => { const e = b.bat ? eqGet(b.bat) : null; return e && e.fam === "sigen" && e.kind === "bat" ? e.kwh : maxSet; };
+        const pvMin = !withBat && p.hasPv && maxSet > 0 ? Math.max(1, ...(p.pvBess || []).map(b => Math.ceil(b.kwh / setOf(b) - 1e-9))) : 1;
         // инверторы на мощность needKw, не меньше minN штук
         const buy = (needKw, minN) => {
             if (chosenInv) {
@@ -236,16 +243,24 @@
             }
             return c;
         };
-        // остаток мощности — с тем же допуском KW_TOL, что и у всей мощности
-        const combo = onPv.length ? buy(Math.max(0, need * KW_TOL - pvKw) / KW_TOL, Math.max(0, minUnits - pvUnits)) : buy(need, minUnits);
-        out.invOptions = inv.slice();
-        if (!combo && !onPv.length) return out;
+        // наборы на инверторах листа СЭС — своих инверторов нет; иначе — инверторы на мощность и ёмкость
+        const combo = hostOnly ? null : buy(need, withBat ? minUnits : pvMin);
+        out.invOptions = hostOnly ? [] : inv.slice();
+        if (!combo && !hostOnly) return out;
         out.family = "sigen";
-        const kwAll = pvKw + (combo ? combo.kw : 0);
-        if (kwAll + 1e-9 < need * KW_TOL) out.warnings.push(`Инверторы Sigen — ${round2(kwAll)} кВт, а нужно ≈ ${round2(need)} кВт.`);
+        if (combo && combo.kw + 1e-9 < need * KW_TOL) out.warnings.push(`Инверторы Sigen — ${round2(combo.kw)} кВт, а нужно ≈ ${round2(need)} кВт.`);
         if (!withBat) {
             out.pvInv = combo;
+            const plain = pvMin > 1 ? buy(need, 1) : null;
+            if (plain && plain.units < combo.units) {
+                // вариант BESS, которому нужно больше всего инверторов
+                const top = p.pvBess.slice().sort((a, b) => b.kwh / setOf(b) - a.kwh / setOf(a))[0];
+                out.warnings.push(`Инверторов Sigen — ${combo.units}: накопитель ${fmtNum(top.kwh)} кВт·ч листа BESS садится на инверторы СЭС, на инвертор — один набор SigenStack (до ${fmtNum(setOf(top))} кВт·ч).`);
+            }
             return out;
+        }
+        if (p.shared && p.pvBrand && p.pvBrand !== "sigen") {
+            out.warnings.push(`Лист СЭС — не на Sigenergy: гибридные инверторы Sigen посчитаны на листе BESS. Чтобы наборы сели на инверторы СЭС, на листе СЭС выбери Sigenergy или «Авто».`);
         }
         // набор: выбранный вручную — сколько нужно на ёмкость; иначе самый дешёвый из m одинаковых наборов (m ≤ инверторов).
         // Мощность накопителя — только инверторы с набором (крупные первыми): их должно хватать на «BESS, кВт»
@@ -263,12 +278,17 @@
                 bat = { fam: "sigen", parts: [{ e, n: m }], kwh: m * e.kwh, stacks: m, cost };
             }
         };
-        if (chosenSet) consider(chosenSet, Math.max(mMin, Math.ceil(p.bessKwh / chosenSet.kwh - 1e-9)));
+        if (chosenSet) {
+            const m = Math.max(mMin, Math.ceil(p.bessKwh / chosenSet.kwh - 1e-9));
+            consider(chosenSet, hostOnly ? Math.min(units, m) : m);
+        }
         else {
             for (let m = mMin; m <= units; m++) {
                 const e = sets.find(s => m * s.kwh + 1e-9 >= p.bessKwh);
                 if (e) consider(e, m);
             }
+            // ёмкость не помещается на инверторы листа СЭС — самый большой набор на каждый
+            if (!bat && hostOnly) consider(sets[sets.length - 1], units);
         }
         if (!bat) return out;
         bat.kw = kwOf(bat.stacks);
@@ -277,7 +297,11 @@
         out.topology = "hv";
         out.pvOnHybrid = !!p.hasPv;
         out.sigenOnPv = pvUnits;
-        if (pvUnits) out.warnings.push(`Наборы SigenStack — на инверторы Sigen листа СЭС (${pvUnits} шт)${combo ? `, своих инверторов на листе BESS — ${combo.units}` : ", своих инверторов на листе BESS нет"}.`);
+        if (hostOnly) {
+            out.warnings.push(`Наборы SigenStack (${bat.stacks}) — на инверторы Sigen листа СЭС (${pvUnits} шт, ${fmtNum(unitKw.reduce((s, k) => s + k, 0))} кВт); своих инверторов на листе BESS нет.`);
+            if (bat.kwh + 0.5 < p.bessKwh) out.warnings.push(`Ёмкость ${fmtNum(p.bessKwh)} кВт·ч не помещается на инверторы листа СЭС (на инвертор — один набор): посчитано ${fmtNum(bat.kwh)} кВт·ч. Больше ёмкости — больше инверторов Sigen на листе СЭС.`);
+            if (bat.kw + 1e-9 < p.bessKw * KW_TOL) out.warnings.push(`Мощность BESS — ${fmtNum(bat.kw)} кВт: инверторы листа СЭС с наборами (в поле — ${fmtNum(p.bessKw)} кВт). Своих инверторов накопителю не ставим.`);
+        }
         out.batOptions = sets.map(e => ({ id: e.id, label: `${eqLabel(e)} ${e.kwh} кВт·ч · ${Math.round(eqNet(e)).toLocaleString("ru-RU")} MDL без TVA` }));
         if (bat.stacks > units) out.warnings.push(`Наборов SigenStack (${bat.stacks}) больше, чем инверторов (${units}): на инвертор — не больше одного набора (до 21 модуля). Выбери набор крупнее.`);
         out.warnings.push("Sigenergy: входит ли Battery Controller в наборы SigenStack и что цены прайса — с TVA, сверить с поставщиком.");
@@ -290,9 +314,9 @@
     // Шкафы одной модели; мощность пары —
     // меньшее из инвертора и 0,5C шкафа. Шкафы стоят отдельно, на фундаменте — топология «cabinet».
     // Лист СЭС на KSTAR — гибриды KAC без батарей. Лист BESS на KSTAR рядом с ним (pvSigen — его инверторы):
-    // шкафы садятся на совместимые инверторы СЭС, свои инверторы — только на недостающие шкафы.
+    // шкафы садятся только на совместимые инверторы СЭС, своих инверторов у листа BESS нет (2026-12-10, как у Sigen).
+    // Лист СЭС рядом с такими вариантами (pvBess) берёт инверторы, на которые их шкафы помещаются по ёмкости и мощности.
     // Выбор: самый дешёвый вариант (шкафы + свои инверторы); выбранные вручную инвертор и шкаф его ограничивают.
-    const fmtNum = x => String(round2(x)).replace(".", ",");
     function selectKstar(p, out, inv, chosenInv, chosenBat) {
         if (p.seg !== "biz") {
             if (p.hasPv || p.hasBess) out.warnings.push("KSTAR C&I — только для бизнеса (3 фазы): посчитано по рыночной ставке.");
@@ -303,45 +327,90 @@
         if (bess && !cabs.length) out.warnings.push("Нет цен батарейных шкафов KSTAR — накопитель посчитан без KSTAR.");
         const withBat = bess && cabs.length > 0;
         if (!withBat && !p.hasPv) return out;
-        out.invOptions = inv.slice();
+        const fits = (i, c) => (c.inv || []).includes(i.id);
+        const pairKw = (i, c) => Math.min(i.kw, c.kwh * (c.cRate || 0.5));
+        // шкафы варианта BESS: выбранный там вручную или любые, кроме шкафа для помещений (BIS260E — только вручную)
+        const cabsFor = bat => { const e = bat ? eqGet(bat) : null; return e && e.fam === "kstar" && e.kind === "bat" ? [e] : cabs.filter(c => !c.indoor); };
         // СЭС без накопителя: гибриды KAC как сетевые инверторы
         if (!withBat) {
-            const combo = chosenInv
-                ? (n => ({ parts: [{ e: chosenInv, n }], kw: n * chosenInv.kw, units: n, cost: n * eqNet(chosenInv) }))(Math.max(1, Math.ceil(p.pvAcKw * KW_TOL / chosenInv.kw - 1e-9)))
-                : inverterCombo(inv, p.pvAcKw, 999);
+            const nOf = (a, n) => ({ parts: [{ e: a, n }], kw: n * a.kw, units: n, cost: n * eqNet(a) });
+            let combo = chosenInv ? nOf(chosenInv, Math.max(1, Math.ceil(p.pvAcKw * KW_TOL / chosenInv.kw - 1e-9))) : inverterCombo(inv, p.pvAcKw, 999);
+            // рядом варианты BESS на KSTAR (pvBess): их шкафы садятся на эти инверторы — по одному на инвертор. Нужно уместить
+            // ёмкость и мощность: «= инверторы СЭС» (kw 0) — все инверторы, своё число — не больше их
+            // (шкаф, выбранный вручную, — только по ёмкости)
+            const bessList = p.pvBess || [];
+            const hosts = (units, b) => cabsFor(b.bat).some(c => {
+                const h = units.filter(i => fits(i, c));
+                const all = units.reduce((s, i) => s + i.kw, 0);
+                const kw = b.bat ? 0 : b.kw > 0 ? Math.min(b.kw, all) : all;
+                return h.length * c.kwh + 1e-6 >= b.kwh && h.reduce((s, i) => s + pairKw(i, c), 0) + 1e-9 >= kw * KW_TOL;
+            });
+            const unitsOf = cb => cb.parts.flatMap(x => Array(x.n).fill(x.e));
+            if (bessList.length && cabs.length && !(combo && bessList.every(b => hosts(unitsOf(combo), b)))) {
+                // не помещаются — одна модель a: штук на мощность СЭС и на ёмкость самого ёмкого варианта,
+                // шкаф отдаёт всю мощность инвертора (0,5C). Выбор — по цене инверторов и шкафов этого варианта
+                let pick = null;
+                (chosenInv ? [chosenInv] : inv).forEach(a => {
+                    const nPow = Math.max(1, Math.ceil(p.pvAcKw * KW_TOL / a.kw - 1e-9));
+                    let n = nPow, cabCost = 0;
+                    for (const b of bessList) {
+                        const opts = cabsFor(b.bat).filter(c => fits(a, c) && (b.bat || pairKw(a, c) + 1e-9 >= a.kw * KW_TOL))
+                            .map(c => { const m = Math.ceil(b.kwh / c.kwh - 1e-9); const nn = Math.max(nPow, m); return { m: nn, cost: nn * eqNet(a) + nn * eqNet(c), cc: nn * eqNet(c) }; })
+                            .sort((x, y) => x.cost - y.cost);
+                        if (!opts.length) return;
+                        n = Math.max(n, opts[0].m);
+                        cabCost = Math.max(cabCost, opts[0].cc);
+                    }
+                    const cost = n * eqNet(a) + cabCost;
+                    if (!pick || cost < pick.cost - 0.5) pick = { a, n, cost };
+                });
+                if (pick) {
+                    combo = nOf(pick.a, pick.n);
+                    const kwh = Math.max(...bessList.map(b => b.kwh));
+                    out.warnings.push(`Инверторы KSTAR — ${pick.n} × ${eqLabel(pick.a)}: накопитель ${fmtNum(kwh)} кВт·ч листа BESS садится на инверторы СЭС, на инвертор — один шкаф.`);
+                }
+            }
             if (!combo) return out;
+            out.invOptions = inv.slice();
             out.family = "kstar";
             out.pvInv = combo;
             return out;
         }
-        const fits = (i, c) => (c.inv || []).includes(i.id);
-        const pairKw = (i, c) => Math.min(i.kw, c.kwh * (c.cRate || 0.5));
         const onPv = !p.hasPv ? (p.pvSigen || []).map(x => ({ e: eqGet(x.id), n: Number(x.n) || 0 })).filter(x => x.e && x.e.fam === "kstar" && x.n > 0) : [];
         const pvUnits = onPv.flatMap(x => Array(x.n).fill(x.e)).sort((a, b) => b.kw - a.kw);
+        // шкафы на инверторах листа СЭС — своих инверторов нет (ни на ёмкость, ни на мощность)
+        const hostOnly = pvUnits.length > 0;
         const chosenCab = chosenBat && chosenBat.fam === "kstar" && chosenBat.kind === "bat" ? chosenBat : null;
         // шкаф для помещений (BIS260E) — только выбором вручную
         const cabList = chosenCab ? [chosenCab] : cabs.filter(c => !c.indoor);
-        const ownList = chosenInv ? [chosenInv] : inv;
+        const ownList = hostOnly ? [] : chosenInv ? [chosenInv] : inv;
+        out.invOptions = ownList.slice();
+        if (!hostOnly && p.shared && p.pvBrand && p.pvBrand !== "kstar") {
+            out.warnings.push(`Лист СЭС — не на KSTAR: гибридные инверторы KAC посчитаны на листе BESS. Чтобы шкафы сели на инверторы СЭС, на листе СЭС выбери KSTAR или «Авто».`);
+        }
         let best = null;
         cabList.forEach(c => {
             const host = pvUnits.filter(i => fits(i, c));
             const mKwh = Math.max(1, Math.ceil(p.bessKwh / c.kwh - 1e-9));
-            // k шкафов — на инверторы листа СЭС, o — на свои инверторы модели a
+            // k шкафов — на инверторы листа СЭС, o — на свои инверторы модели a.
+            // Только инверторы СЭС: не хватило ёмкости или мощности — сколько поместилось (short — недобор кВт·ч)
             const tryOwn = a => {
                 let k = Math.min(host.length, mKwh);
-                let o = mKwh - k;
-                if (o > 0 && !a) return;
+                let o = a ? mKwh - k : 0;
+                if (mKwh > k && !a && !hostOnly) return;
                 const pow = () => host.slice(0, k).reduce((s, i) => s + pairKw(i, c), 0) + (a ? o * pairKw(a, c) : 0);
                 while (pow() + 1e-9 < p.bessKw * KW_TOL) {
                     if (k < host.length) k++;
                     else if (a) o++;
+                    else if (hostOnly) break;
                     else return;
                 }
                 const m = k + o;
+                const short = Math.max(0, p.bessKwh - m * c.kwh);
                 const cost = m * eqNet(c) + (a ? o * eqNet(a) : 0);
-                if (!best || cost < best.cost - 0.5 || (Math.abs(cost - best.cost) <= 0.5 && m < best.m)) {
-                    best = { c, a: o > 0 ? a : null, k, o, m, cost, kw: pow() };
-                }
+                const better = !best || short < best.short - 0.5 || (Math.abs(short - best.short) <= 0.5
+                    && (cost < best.cost - 0.5 || (Math.abs(cost - best.cost) <= 0.5 && m < best.m)));
+                if (better) best = { c, a: o > 0 ? a : null, k, o, m, cost, short, kw: pow() };
             };
             if (host.length) tryOwn(null);
             ownList.filter(a => fits(a, c)).forEach(tryOwn);
@@ -353,7 +422,9 @@
             label: `${eqLabel(c)} ${String(c.kwh).replace(".", ",")} кВт·ч → ${(c.inv || []).map(id => (eqGet(id) || {}).model).filter(Boolean).join(", ")} · ${Math.round(eqNet(c)).toLocaleString("ru-RU")} MDL без TVA`
         }));
         if (!best) {
-            const why = chosenCab && chosenInv && !fits(chosenInv, chosenCab) ? `${eqLabel(chosenCab)} не подходит к ${eqLabel(chosenInv)}` : "нет подходящего комплекта инвертор + шкаф";
+            const pvModels = uniq(pvUnits).map(eqLabel).join(", ");
+            const why = hostOnly ? `${chosenCab ? eqLabel(chosenCab) + " не подходит" : "нет шкафа, подходящего"} к инверторам листа СЭС (${pvModels})`
+                : chosenCab && chosenInv && !fits(chosenInv, chosenCab) ? `${eqLabel(chosenCab)} не подходит к ${eqLabel(chosenInv)}` : "нет подходящего комплекта инвертор + шкаф";
             out.warnings.push(`KSTAR: ${why} — накопитель посчитан по рыночной ставке шкафа.`);
             return out;
         }
@@ -380,8 +451,11 @@
         out.kstarOnPv = best.k;
         // инверторов KAC в системе: на листе СЭС и свои — от двух нужен EMS01D
         out.kstarUnits = pvUnits.length + units;
-        if (best.k) out.warnings.push(`Шкафы KSTAR — на инверторы KAC листа СЭС (${best.k} шт)${best.o ? `, своих инверторов на листе BESS — ${best.o}` : ", своих инверторов на листе BESS нет"}.`);
-        if (best.kw + 1e-9 < p.bessKw * KW_TOL) out.warnings.push(`KSTAR: мощность накопителя ${fmtNum(best.kw)} кВт, а нужно ≈ ${fmtNum(p.bessKw)} кВт.`);
+        if (hostOnly) {
+            out.warnings.push(`Шкафы KSTAR (${best.k}) — на инверторы KAC листа СЭС (${pvUnits.length} шт, ${fmtNum(pvUnits.reduce((s, i) => s + i.kw, 0))} кВт); своих инверторов на листе BESS нет.`);
+            if (best.short > 0.5) out.warnings.push(`Ёмкость ${fmtNum(p.bessKwh)} кВт·ч не помещается на инверторы листа СЭС (на инвертор — один шкаф): посчитано ${fmtNum(best.m * best.c.kwh)} кВт·ч. Больше ёмкости — больше инверторов KAC на листе СЭС.`);
+            if (best.kw + 1e-9 < p.bessKw * KW_TOL) out.warnings.push(`Мощность BESS — ${fmtNum(best.kw)} кВт: инверторы листа СЭС со шкафами (в поле — ${fmtNum(p.bessKw)} кВт). Своих инверторов накопителю не ставим.`);
+        } else if (best.kw + 1e-9 < p.bessKw * KW_TOL) out.warnings.push(`KSTAR: мощность накопителя ${fmtNum(best.kw)} кВт, а нужно ≈ ${fmtNum(p.bessKw)} кВт.`);
         const capped = best.c.kwh * (best.c.cRate || 0.5);
         if ([...pvUnits.slice(0, best.k), ...(best.a ? [best.a] : [])].some(i => capped + 1e-9 < i.kw)) {
             out.warnings.push(`Шкаф ${eqLabel(best.c)} (0,5C) отдаёт до ${fmtNum(capped)} кВт — меньше мощности инвертора.`);
@@ -390,7 +464,8 @@
         return out;
     }
 
-    // p: {seg, hasPv, hasBess, pvAcKw, homeKw, bessKw, bessKwh, phases, brand, invChoice, batChoice, smallBiz, cabinetCost, sigenBess, goal}
+    // p: {seg, hasPv, hasBess, pvAcKw, homeKw, bessKw, bessKwh, phases, brand, invChoice, batChoice, smallBiz, cabinetCost, sigenBess, goal,
+    //     pvForBess, pvSigen, pvBess, shared, pvBrand}
     // → {hybInv, battery, pvInv, topology, family, invOptions, batOptions, warnings}
     //   hybInv — гибридный инвертор с батареей (дом; малый BESS бизнеса), pvInv — сетевые инверторы СЭС
     function selectEquipment(p) {
@@ -544,9 +619,21 @@
             smallBiz: seg === "biz" && bessKw <= 50 && bessKwh <= 215 && !(mv && bessKwh >= N.containerFromKwh),
             sigenBess: seg === "biz" && !(mv && bessKwh >= N.containerFromKwh), goal: input.goal || "",
             pvForBess: !!input.pvForBess, pvSigen: Array.isArray(input.pvSigen) ? input.pvSigen : null,
+            // лист СЭС: варианты BESS рядом на том же бренде (Sigen / KSTAR) — их наборы и шкафы сядут на инверторы СЭС;
+            // накопитель в контейнерах (СН от порога) — без бренда, не в счёт
+            pvBess: hasPv && !hasBess && seg === "biz" && Array.isArray(input.pvBess)
+                ? input.pvBess.map(b => ({ kwh: Math.max(0, Number(b.kwh) || 0), kw: Math.max(0, Number(b.kw) || 0), bat: String(b.bat || "") }))
+                    .filter(b => b.kwh > 0 && !(mv && b.kwh >= N.containerFromKwh))
+                : [],
+            // лист BESS рядом с листом СЭС: бренд листа СЭС — для подсказки, если он другой
+            shared, pvBrand: String(input.pvBrand || ""),
             cabinetCost: (cabShare * netMdl("ci_cabinet") + netMdl("ems_ci")) * importK
         });
         sel.warnings.forEach(w => warnings.push(w));
+        // лист СЭС на «Авто» взял бренд варианта BESS рядом (Sigen / KSTAR): накопитель садится на эти инверторы
+        if (input.pvBrandAuto && hasPv && (sel.family === "sigen" || sel.family === "kstar")) {
+            warnings.push(`Бренд «Авто»: инверторы СЭС — ${sel.family === "sigen" ? "Sigenergy" : "KSTAR"}, как накопитель на листе BESS: его батареи садятся на эти инверторы, отдельных инверторов у накопителя нет.`);
+        }
 
         function addEq(e, quantity, opts = {}) {
             const qty = Number(quantity);
