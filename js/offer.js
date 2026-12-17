@@ -77,6 +77,7 @@
             cons: "Consum anual", save: "Economie estimată", saveVal: "≈ {sum} {cur}/an", payback: "Recuperarea investiției",
             estNote: "Calcul: {y} kWh/kWp pe an{tariff}. Estimare, nu reprezintă o garanție: producția reală depinde de orientare, umbrire și vreme.", estTariff: ", tarif {t} lei/kWh",
             estNoteNet: " Surplusul livrat în rețea — prin facturare netă, ≈ {credit} lei/kWh.",
+            estNoteNetNew: " Surplusul livrat în rețea — prin facturare netă, la prețul pieței, ≈ {credit} lei/kWh.",
             estOwn: " Toată energia produsă se consumă pe loc.",
             bessTech: "SISTEMUL DE STOCARE — DATE TEHNICE", bInst: "Capacitate instalată",
             bPcs: "Putere de încărcare / descărcare",
@@ -192,6 +193,7 @@
             cons: "Годовое потребление", save: "Экономия (оценка)", saveVal: "≈ {sum} {cur}/год", payback: "Окупаемость",
             estNote: "Расчёт: {y} кВт·ч/кВтп в год{tariff}. Оценка, а не гарантия: реальная выработка зависит от ориентации, тени и погоды.", estTariff: ", тариф {t} лей/кВт·ч",
             estNoteNet: " Излишки в сеть — по facturare netă, ≈ {credit} лей/кВт·ч.",
+            estNoteNetNew: " Излишки в сеть — по facturare netă, по рыночной цене, ≈ {credit} лей/кВт·ч.",
             estOwn: " Вся выработка — на собственное потребление.",
             bessTech: "НАКОПИТЕЛЬ — ТЕХНИЧЕСКИЕ ДАННЫЕ", bInst: "Установленная ёмкость",
             bPcs: "Мощность заряда / разряда",
@@ -362,9 +364,13 @@
     // Выработка, экономия и окупаемость (решение 7). Экономия — только при введённом потреблении:
     // прямое потребление по тарифу, излишки по кредиту facturare netă (до 200 кВт, не Zero Export),
     // не больше годового счёта. Окупаемость: дом — от цены с TVA, бизнес — без TVA.
-    // Тариф: Premier Energy 3,56 лей/кВт·ч (ANRE, Moldpres 31.03.2026); кредит — среднее Premier за январь–август 2026.
+    // Тарифы ANRE с 27.11.2026, без TVA: Premier 4,58 на 0,4 кВ и 4,06 на 6–10 кВ (север, FEE Nord: 4,99 и 4,08).
+    // Цена отданного (LP251/2026, art. 39² Legea 10/2016): договор с поставщиком до 31.12.2026 — средняя закупочная, ≈ 2,8;
+    // позже — почасовая биржа Румынии, ≈ 1,7 по профилю СЭС (осторожно 1,5). По умолчанию — новый договор.
+    // Плафон (HG 599/2025): дом — 10 кВт или годовое потребление ÷ 1200, бизнес — потребление ÷ 1200, не больше 200 кВт;
+    // станция больше плафона — оплачивают только долю «плафон ÷ мощность». Источники — knowledge/norms/legislatie-sre-2026-2027.md
     // co2 — кг CO₂ на кВт·ч из сети, как в презентации OptiSolar для JLC (449 МВт·ч → 139 т/год)
-    const EST = { tariff: 3.56, credit: 2.68, shareNoBat: 35, shareBat: 70, netLimitKw: 200, co2: 0.31 };
+    const EST = { tariff: 4.58, tariffMv: 4.06, credit: 1.7, creditOld: 2.8, capHomeKw: 10, capHours: 1200, shareNoBat: 35, shareBat: 70, netLimitKw: 200, co2: 0.31 };
     function estimate(info, result, meta = {}) {
         const annual = Number(info.pvAnnualKwh) || 0;
         if (!(info.pvKwp > 0) || !(annual > 0) || info.product === "bess") return null;
@@ -373,7 +379,7 @@
         // и тариф потребителя не показываем, только выработка и CO₂ (решение пользователя 2026-11-05)
         if (meta.goal === "grid_sale") return { ...out, noEcon: true };
         const cons = (Number(meta.consumptionKwh) || 0) * 12;
-        const tariff = Number(meta.tariff) > 0 ? Number(meta.tariff) : EST.tariff;
+        const tariff = Number(meta.tariff) > 0 ? Number(meta.tariff) : info.voltage && String(info.voltage) !== "0.4" ? EST.tariffMv : EST.tariff;
         if (!(cons > 0)) {
             // бизнес без введённого потребления — вся выработка на собственные нужды по тарифу,
             // окупаемость от цены без TVA (решение пользователя 2026-11-04, как в презентации JLC); дому — только выработка
@@ -385,11 +391,19 @@
         const acKw = Number(info.inverterKw) || info.pvKwp;
         const netb = !meta.zeroExport && acKw <= EST.netLimitKw;
         const direct = Math.min(annual, cons * share);
-        const exported = netb ? Math.min((annual - direct) * EST.credit, (cons - direct) * tariff) : 0;
+        const oldPrice = meta.supplyContract === "old";
+        const credit = oldPrice ? EST.creditOld : EST.credit;
+        const capKw = Math.min(EST.netLimitKw, Math.max(info.segment === "home" ? EST.capHomeKw : 0, cons / EST.capHours));
+        const capShare = acKw > 0 ? Math.min(1, capKw / acKw) : 1;
+        const exported = netb ? Math.min((annual - direct) * capShare * credit, (cons - direct) * tariff) : 0;
         const savings = direct * tariff + exported;
         const price = info.segment === "home" ? result.priceWithVat : result.commercialPrice;
-        return { ...out, cons, tariff, share, netb, savings, payback: savings > 0 ? Math.round(price / savings * 2) / 2 : 0 };
+        return { ...out, cons, tariff, share, netb, credit, oldPrice, acKw, capKw, capShare, savings, payback: savings > 0 ? Math.round(price / savings * 2) / 2 : 0 };
     }
+
+    // Сноска о цене отданного — только при введённом потреблении и facturare netă
+    const netNote = (t, est) => est.cons && est.netb
+        ? (est.oldPrice ? t.estNoteNet : t.estNoteNetNew).replace("{credit}", String(est.credit).replace(".", ",")) : "";
 
     // × у плитки выработки и окупаемости на экране (2026-11-05): убирает её из оффера; в PDF и печать не идёт
     function tileDel(key, editable) {
@@ -533,7 +547,7 @@
         }
         const num1 = v => String(v).replace(".", ",");
         const resNote = est
-            ? t.estNote.replace("{y}", qtyFmt(est.perKwp)).replace("{tariff}", est.savings ? t.estTariff.replace("{t}", num1(est.tariff)) : "") + (est.own ? t.estOwn : "") + (est.cons && est.netb ? t.estNoteNet.replace("{credit}", num1(EST.credit)) : "")
+            ? t.estNote.replace("{y}", qtyFmt(est.perKwp)).replace("{tariff}", est.savings ? t.estTariff.replace("{t}", num1(est.tariff)) : "") + (est.own ? t.estOwn : "") + netNote(t, est)
             : t.bNote.replace("{fin}", final ? "" : t.bNoteFin);
         const results = !tiles.filter(Boolean).length ? "" : `
       <div class="offer-cover-result">
@@ -814,7 +828,7 @@
       ${est.cons ? line(t.cons, `${qtyFmt(Math.round(est.cons))} ${lang === "ru" ? "кВт·ч" : "kWh"}`) : ""}
       ${est.savings ? line(t.save, t.saveVal.replace("{sum}", qtyFmt(Math.round(est.savings / k / 10) * 10)).replace("{cur}", cur)) : ""}
       ${est.payback ? line(t.payback, "≈ " + yearsFmt(est.payback, lang)) : ""}
-      <p class="offer-card-note"${ed}>${esc(t.estNote.replace("{y}", qtyFmt(est.perKwp)).replace("{tariff}", est.savings ? t.estTariff.replace("{t}", num1(est.tariff)) : "") + (est.own ? t.estOwn : "") + (est.cons && est.netb ? t.estNoteNet.replace("{credit}", num1(EST.credit)) : ""))}</p>
+      <p class="offer-card-note"${ed}>${esc(t.estNote.replace("{y}", qtyFmt(est.perKwp)).replace("{tariff}", est.savings ? t.estTariff.replace("{t}", num1(est.tariff)) : "") + (est.own ? t.estOwn : "") + netNote(t, est))}</p>
     </section>`;
         const bessCard = !(hasBat && info.segment !== "home") ? "" : `
     <section class="offer-info-card offer-bess-card">
@@ -907,7 +921,7 @@
       ${line(t.pbMonth, energy(est.annual / 12, t.eMonth))}
       ${econ ? line(t.pbUse, est.own ? t.pbUseOwn : t.pbUseCons.replace("{p}", Math.round(est.share * 100)).replace("{c}", qtyFmt(Math.round(est.cons)))) : ""}
       ${econ ? line(t.pbTariff, t.pbTariffVal.replace("{t}", num1(est.tariff))) : ""}
-      <p class="offer-card-note"${ed}>${esc((econ ? t.pbNote : t.pbNoteProd).replace("{y}", qtyFmt(est.perKwp)) + (est.cons && est.netb ? t.estNoteNet.replace("{credit}", num1(EST.credit)) : ""))}</p>
+      <p class="offer-card-note"${ed}>${esc((econ ? t.pbNote : t.pbNoteProd).replace("{y}", qtyFmt(est.perKwp)) + netNote(t, est))}</p>
     </section>
     <div class="offer-payback-end offer-info-line"></div>
   </section>`;

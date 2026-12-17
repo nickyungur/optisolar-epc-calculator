@@ -128,7 +128,8 @@
         client: "", location: "", leadId: "", goal: "", validDays: null, managerPhone: "",   // validDays null — по сегменту: дом 14, бизнес 30 (решение 2)
         // волна 2 ревизии (2026-10-30): вид оффера, оплата по этапам, ответственный, потребление для окупаемости (решение 7)
         offerKind: "prelim", payment: "50/50", managerName: "", managerRole: "", managerEmail: "",
-        consumptionKwh: null, tariff: null, selfShare: null,   // кВт·ч в месяц; лей/кВт·ч (пусто — 3,56); прямое потребление, % (пусто — 35 / 70 с батареей)
+        supplyContract: "",   // договор с поставщиком: "" — с 01.01.2027 (цена биржи), "old" — до 31.12.2026 (средняя закупочная), LP251/2026
+        consumptionKwh: null, tariff: null, selfShare: null,   // кВт·ч в месяц; лей/кВт·ч (пусто — 4,58; на СН 4,06); прямое потребление, % (пусто — 35 / 70 с батареей)
         indirect: null, risk: null, vatEnabled: true, currency: "MDL",
         edits: {}, extra: [],
         references: null,   // id объектов с фото в оффере (js/references.js); null — все
@@ -277,9 +278,10 @@
             recalc();
         }
     }));
-    // оплата влияет на предупреждения в итоге — пересчёт; остальной текст — только оффер
-    TEXT_FIELDS.forEach(id => $(id).addEventListener("input", () => { state[id] = $(id).value; if (id === "payment") return recalc(); persist(); renderOffer(); }));
+    // оплата и цель станции влияют на предупреждения в итоге — пересчёт; остальной текст — только оффер
+    TEXT_FIELDS.forEach(id => $(id).addEventListener("input", () => { state[id] = $(id).value; if (id === "payment" || id === "goal") return recalc(); persist(); renderOffer(); }));
     $("zeroExport").addEventListener("change", () => { state.zeroExport = $("zeroExport").checked; recalc(); });
+    $("supplyContract").addEventListener("change", () => { state.supplyContract = $("supplyContract").value; recalc(); });
     // Ограждение: пусто — авто по площади парка или площадки, 0 — без забора и камер
     $("fenceM").addEventListener("input", () => {
         const s = $("fenceM").value.trim();
@@ -358,6 +360,7 @@
         $("bessPriceCurrency").value = priceBasis(state.bessPriceCurrency, state.bessPriceVat);
         TEXT_FIELDS.forEach(id => { $(id).value = state[id] ?? ""; });
         $("zeroExport").checked = !!state.zeroExport;
+        $("supplyContract").value = state.supplyContract === "old" ? "old" : "";
         $("fenceM").value = state.fenceM ?? "";
         $("vatEnabled").checked = state.vatEnabled !== false;
         const fin = window.RATEBOOK_ACTIVE.financial || {};
@@ -379,6 +382,8 @@
             el.hidden = !show;
         });
         $("validDays").placeholder = `Авто: ${autoValidDays()}`;
+        $("tariff").placeholder = `Авто: ${String(mv ? OFFER.EST.tariffMv : OFFER.EST.tariff).replace(".", ",")}`;
+        $("supplyContractBox").hidden = !hasPv || state.goal === "grid_sale" || !!state.zeroExport;
         $("selfShare").placeholder = `Авто: ${hasBess ? OFFER.EST.shareBat : OFFER.EST.shareNoBat}`;
         $("goalBox").hidden = !(hasBess || biz);   // цель станции: у бизнеса и с СЭС — «продажа в сеть» (2026-11-05)
     }
@@ -773,6 +778,20 @@
         if (stale.length) out.push({ level: "warn", text: `Количество задано вручную, а по новой мощности расчёт другой: ${stale.map(i => `${i.nameRu || i.name} — ${fmt(i.quantity)} вместо ${fmt(i._genQty)}`).join("; ")}.` });
         return out;
     }
+    // оценка на год — по листу СЭС (у бизнеса с листами) или по самому расчёту
+    function yearEstimate() {
+        const sh = (last.sheets || [last]).find(x => x.info.pvKwp > 0 && x.info.product !== "bess");
+        return sh ? OFFER.estimate(sh.info, sh.result, offerState(sh).meta) : null;
+    }
+    // Плафон facturare netă и офферы, зафиксированные до новых тарифов и цены отдачи (2026-12-16)
+    function exportAlerts() {
+        const est = yearEstimate(), out = [];
+        if (!est) return out;
+        if (est.netb && est.capShare < 0.995) out.push({ level: "warn", text: `Станция ${fmt(est.acKw)} кВт больше плафона facturare netă ≈ ${fmt(Math.round(est.capKw * 10) / 10)} кВт (${state.segment === "home" ? "10 кВт или потребление ÷ 1200" : "потребление ÷ 1200"}): оплатят ≈ ${Math.round(est.capShare * 100)}% отданного, в экономии это учтено.${state.segment === "home" ? "" : " Плафон может быть выше по договорной мощности — уточнить у оператора."}` });
+        const d = state.offer && state.offer.date;
+        if (d && d < "2026-12-16" && est.savings > 0) out.push({ level: "warn", text: `Оффер зафиксирован ${isoToRo(d)}, а тарифы и цена отдачи с 16.12.2026 новые: экономия и окупаемость другие. Клиенту — новой версией.` });
+        return out;
+    }
     // активный лист — все предупреждения, другие листы оффера — только красные; плюс номер оффера
     function allAlerts(forNote) {
         const pvSheet = last.sheets.find(x => x.sheet === "pv");
@@ -782,6 +801,7 @@
             .filter(a => forNote || a.level === "bad").forEach(a => list.push({ ...a, text: `${x.name}: ${a.text}` })));
         const oa = offerAlert();
         if (oa) list.push(oa);
+        list.push(...exportAlerts());
         if (!OFFER.parsePayment(state.payment)) list.push({ level: "warn", text: `Оплата «${state.payment || ""}»: не понял этапы. Доли через «/», в сумме 100 — 50/50 или 30/60/10. В записке КД пока 50/50 (в оффере — «по договору»).` });
         return list;
     }
@@ -1329,7 +1349,7 @@
                 managerPhone: state.managerPhone, managerEmail: String(state.managerEmail || "").trim(),
                 mount: state.mount, zeroExport: !!state.zeroExport,
                 hideTiles: Array.isArray(state.offerHide) ? state.offerHide : [],
-                consumptionKwh: state.consumptionKwh, tariff: state.tariff, selfShare: state.selfShare,
+                consumptionKwh: state.consumptionKwh, tariff: state.tariff, selfShare: state.selfShare, supplyContract: state.supplyContract,
                 acKw: !isBessSheet(sh.sheet) && Number(state.inverterKw) > 0 ? Number(state.inverterKw) : 0,
                 roofType: state.segment === "home" && state.product !== "bess" ? state.roofType : "",
                 roofMaterial: state.segment === "home" && state.product !== "bess" ? state.roofMaterial : ""
@@ -1758,11 +1778,9 @@
         const no = offerNo();
         const alerts = allAlerts(true);
         const lim = Number(state.exportLimitKw) || 0;
-        // оценка на год — по листу СЭС (у бизнеса с листами) или по самому расчёту
-        const pvSh = (last.sheets || [last]).find(x => x.info.pvKwp > 0 && x.info.product !== "bess");
-        const yearEst = pvSh ? OFFER.estimate(pvSh.info, pvSh.result, offerState(pvSh).meta) : null;
+        const yearEst = yearEstimate();
         const estLine = !yearEst ? [] : [yearEst.cons
-            ? `Оценка на год: выработка ≈ ${fmt0(Math.round(yearEst.annual / 100) * 100)} кВт·ч, потребление ${fmt0(yearEst.cons)} кВт·ч, экономия ≈ ${fmt0(yearEst.savings)} MDL (тариф ${String(yearEst.tariff).replace(".", ",")}, прямое ${Math.round(yearEst.share * 100)}%${yearEst.netb ? ", излишки по facturare netă" : ""}), окупаемость ≈ ${String(yearEst.payback).replace(".", ",")} лет${state.segment === "home" ? " от цены с TVA" : " от цены без TVA"}`
+            ? `Оценка на год: выработка ≈ ${fmt0(Math.round(yearEst.annual / 100) * 100)} кВт·ч, потребление ${fmt0(yearEst.cons)} кВт·ч, экономия ≈ ${fmt0(yearEst.savings)} MDL (тариф ${String(yearEst.tariff).replace(".", ",")}, прямое ${Math.round(yearEst.share * 100)}%${yearEst.netb ? `, излишки по facturare netă ${String(yearEst.credit).replace(".", ",")} — договор ${yearEst.oldPrice ? "до 31.12.2026" : "с 01.01.2027"}` : ""}), окупаемость ≈ ${String(yearEst.payback).replace(".", ",")} лет${state.segment === "home" ? " от цены с TVA" : " от цены без TVA"}`
             : yearEst.noEcon
             ? `Оценка на год: выработка ≈ ${fmt0(Math.round(yearEst.annual / 100) * 100)} кВт·ч (1 100 кВт·ч/кВтп); цель — продажа в сеть: окупаемость и тариф потребителя не считаем, в оффере выработка и CO₂`
             : yearEst.own
