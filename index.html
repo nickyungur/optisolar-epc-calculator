@@ -154,10 +154,16 @@
       <div class="sub" data-show="savings">Экономия и окупаемость в оффере</div>
       <div class="grid3" data-show="savings">
         <div class="field"><label for="consumptionKwh">Потребление, кВт·ч в месяц</label><input id="consumptionKwh" inputmode="decimal" placeholder="Из счёта; пусто — без окупаемости"></div>
-        <div class="field"><label for="tariff">Тариф, лей/кВт·ч</label><input id="tariff" inputmode="decimal" placeholder="3,56"></div>
+        <div class="field"><label for="tariff">Тариф, лей/кВт·ч</label><input id="tariff" inputmode="decimal" placeholder="Авто: 4,58"></div>
         <div class="field"><label for="selfShare">Прямое потребление, %</label><input id="selfShare" inputmode="decimal" placeholder="Авто"></div>
+        <div class="field field-wide" id="supplyContractBox"><label for="supplyContract">Договор с поставщиком</label>
+          <select id="supplyContract">
+            <option value="">с 01.01.2027 — отдача ≈ 1,7 лей</option>
+            <option value="old">до 31.12.2026 — отдача ≈ 2,8 лей</option>
+          </select>
+        </div>
       </div>
-      <p class="hint" data-show="savings">Тариф: Premier Energy 3,56, север (FEE Nord) 3,95; бизнесу — из его счёта, без TVA. Прямое — доля потребления, которую станция закрывает сразу: 35% без батареи, 70% с батареей. Без потребления в оффере только выработка.</p>
+      <p class="hint" data-show="savings">Тариф без TVA с 27.11.2026: Premier 4,58, север (FEE Nord) 4,99; своя подстанция 6–10 кВ — 4,06 / 4,08; бизнесу — из его счёта. Отдача в сеть: договор до 31.12.2026 — средняя закупочная цена, позже — цена биржи. Прямое — доля потребления, которую станция закрывает сразу: 35% без батареи, 70% с батареей. Без потребления в оффере только выработка.</p>
     </div>
 
     <!-- ③ ПОЗИЦИИ -->
@@ -384,8 +390,8 @@
 <script src="js/ratebook.js?v=20261210-1"></script>
 <script src="js/generator.js?v=20261210-2"></script>
 <script src="js/references.js?v=20261030-w2"></script>
-<script src="js/offer.js?v=20261203-1"></script>
+<script src="js/offer.js?v=20261216-e1"></script>
 <script src="js/sync.js?v=20261026-1"></script>
-<script src="js/main.js?v=20261211-1"></script>
+<script src="js/main.js?v=20261216-e1"></script>
 </body>
 </html>
