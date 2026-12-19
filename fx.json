@@ -1,11 +1,11 @@
 {
   "src": "BNM",
-  "date": "18.12.2026",
-  "iso": "2026-12-18",
+  "date": "19.12.2026",
+  "iso": "2026-12-19",
   "EUR": 20.0621,
   "USD": 18.7461,
   "RON": 3.7506,
   "UAH": 0.4144,
-  "fetched_at": "2026-12-18T10:30:56Z",
-  "url": "https://www.bnm.md/ro/official_exchange_rates?get_xml=1&date=18.12.2026"
+  "fetched_at": "2026-12-19T10:00:24Z",
+  "url": "https://www.bnm.md/ro/official_exchange_rates?get_xml=1&date=19.12.2026"
 }
