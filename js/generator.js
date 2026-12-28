@@ -71,7 +71,7 @@
         "ac_dc_home_bess", "grounding_cab", "fire_post", "dc_cable_185", "lug_185", "small_mat_mwh", "lightning_set", "lv_cable_m", "corrugated_90",
         "foundation_m3", "geodesy", "site_m2", "gravel_t", "crane_h", "crane_km", "crane_cw", "lowboy_km",
         "home_bess_install", "cabinet_install", "bess_install_mwh", "lv_cable_lay_m", "bess_comm_ci", "ecology",
-        "bess_freight_kwh", "bess_eco_kwh", "foundation_design_unit"]);
+        "bess_freight_kwh", "bess_eco_kwh", "foundation_design_unit", "mv_feeder_cell"]);
 
     // TVA работ (ст. 103 ч. (1) п. 30 НК; проверено по legis.md 2026-10-30 — knowledge/norms/tva-scutire-montaj-sre.md):
     // строительно-монтажные работы станции на ВИЭ — scutit (0%), в том числе дома и на собственное потребление;
@@ -495,7 +495,8 @@
         const bizSmall = p.seg === "biz" && p.hasBess && p.smallBiz;
         let pvOnHybrid = false;
         if (homeBess || bizSmall) {
-            const famList = (homeBess ? ["luna", "lv"] : ["hv"]).filter(f => fams.includes(f));
+            // бизнес: Solis LV (до 15 кВт) + Dyness LV или Solis HV + STACK280 (LV для бизнеса — с 2026-11-05)
+            const famList = (homeBess ? ["luna", "lv"] : ["lv", "hv"]).filter(f => fams.includes(f));
             const hybChoice = chosenInv && famList.includes(chosenInv.fam) ? chosenInv : null;
             const hybBat = chosenBat && famList.includes(chosenBat.fam) ? chosenBat : null;
             if (homeBess && chosenInv && !hybChoice) { out.ignoredInv = true; chosenInv = null; }
@@ -506,6 +507,9 @@
                 // у бизнеса СЭС садится на гибрид, если влезает; иначе у неё свои сетевые инверторы
                 const maxKw = Math.max(0, ...cands.map(e => e.kw));
                 const need = homeBess ? p.homeKw : (Math.max(p.bessKw, p.pvAcKw) <= maxKw ? Math.max(p.bessKw, p.pvAcKw) : p.bessKw);
+                // LV-гибрид у бизнеса — только когда СЭС садится на него же (или выбран вручную):
+                // сетевой инвертор рядом с ним делит zero export с гибридом, и батарея может не заряжаться
+                if (!homeBess && fam === "lv" && p.hasPv && need < p.pvAcKw && !(hybChoice && hybChoice.fam === "lv")) return;
                 const fit = cands.filter(e => e.kw + 1e-9 >= need * KW_TOL);
                 out.invOptions.push(...fit);
                 const pick = hybChoice && hybChoice.fam === fam ? hybChoice : fit.slice().sort((a, b) => eqNet(a) - eqNet(b))[0];
@@ -679,9 +683,9 @@
                 // работы станции — scutit, работы накопителя — 20% (workVat, 2026-10-30)
                 vatPct: workVat(rate.cat, rateId, section, book.vatPct),
                 rateId,
-                status: rate.status,
-                src: rate.src,
-                date: rate.date,
+                status: opts.status || rate.status,
+                src: opts.src || rate.src,
+                date: opts.date || rate.date,
                 auto: true,
                 section
             };
@@ -716,17 +720,43 @@
             warnings.push("1 МВт и больше на 0,4 кВ — обычно нужно подключение на 10 кВ. Посчитай вариант на СН.");
         }
 
+        // Станция MV skid из КП вместо строки «PCS за кВт» (2026-11-03, L-0010): в ней уже PCS, трансформатор и RMU,
+        // у Sinexcel 2,5 МВт ещё шкаф собственных нужд (aux). Тогда у BESS нет своего трансформатора, КТП и КТП СН,
+        // а импорт 7% на PCS заменяет пошлина на станцию. pcsSkid {rateId, units, kw, aux} — из main.js (замена строки PCS).
+        const skid = topology === "container" && mv && input.pcsSkid && Number(input.pcsSkid.units) > 0 ? input.pcsSkid : null;
+        const skidUnits = skid ? Number(skid.units) : 0;
+        if (skid && Number(skid.kw) > 0 && skidUnits * Number(skid.kw) > bessKw * 1.25) {
+            warnings.push(`Станция PCS ${fmtKw(skidUnits * Number(skid.kw))} больше мощности BESS ${fmtKw(bessKw)}: проверь вариант меньше — он дешевле.`);
+        }
+        // BESS на площадке СЭС на СН: одна КТП на площадку, BESS заходит в неё своей ячейкой и кабелем СН
+        const bessFeeder = shared && mv && hasBess;
+        // наборы SigenStack / шкафы KSTAR на инверторах листа СЭС, своих инверторов у BESS нет: ток идёт через инверторы
+        // и трансформатор СЭС — своего трансформатора, ячейки и кабеля СН на листе BESS нет (решение пользователя 2026-12-17)
+        const bessOnPvInv = bessFeeder && !!sel.battery && !sel.hybInv && (sel.sigenOnPv > 0 || sel.kstarOnPv > 0);
+
         // ---------- Проектирование ----------
         const kwMax = Math.max(bessKw, pvKwp);
         if (seg === "home") add("design_home", 1);
+        else if (mv && bessFeeder) {
+            // проект СН площадки — на листе СЭС; здесь только часть BESS (за кВт, без базовой суммы)
+            add("design_mv", 1, {
+                unitCost: netMdl("design_mv", bessKw) - netMdl("design_mv", 0),
+                name: `Proiect de execuție — racordarea BESS (MT ${voltage} kV)`,
+                nameRu: `Проект: подключение BESS (СН ${voltage} кВ)`
+            });
+        }
         else if (mv) add("design_mv", 1, { kw: kwMax });
         else add("design_biz_lv", 1, { kw: kwMax });
 
         const cells = voltage === "35" ? 2 : 0;
-        if (cells) add("design_rza_cell", cells);
+        // батареи на инверторах СЭС: испытания и наладка СН, РЗА и оперативный ток — на листе СЭС, здесь не повторяются
+        // (решение пользователя 2026-12-21); учёт, монтаж цепей учёта и SCADA, ISEE и проект подключения BESS остаются
+        const mvOnPvSheet = bessOnPvInv;
+        if (cells && !mvOnPvSheet) add("design_rza_cell", cells);
         if (topology === "container") {
-            // по числу оснований: контейнеры, трансформаторы, PCS (волна 3); без цены за основание — договор целиком, как раньше
-            const bases = Math.ceil(bessKwh / N.containerKwh - 1e-9) + (mv ? Math.max(1, Math.ceil(bessKw / 5000 - 1e-9)) : 0) + 1;
+            // по числу оснований: контейнеры, трансформаторы, PCS (волна 3); станция MV skid — одно основание на PCS и трансформатор;
+            // без цены за основание — договор целиком, как раньше
+            const bases = Math.ceil(bessKwh / N.containerKwh - 1e-9) + (skid ? skidUnits : (mv ? Math.max(1, Math.ceil(bessKw / 5000 - 1e-9)) : 0) + 1);
             if (hasPrice("foundation_design_unit")) add("foundation_design_unit", bases);
             else add("foundation_design", 1);
         }
@@ -768,7 +798,9 @@
                 hybridAdded = true;
                 info.inverterKw = invKw;
             } else {
-                const sizes = [3, 5, 6, 8, 10, 12, 15, 20, 25, 30, 40, 50, 60, 100];
+                // 75, 80, 90 — между 60 и 100 (решение пользователя 2026-12-28): иначе 240 кВтп получала 3 × 100 кВт
+                // и трансформатор под 300 кВт вместо 225
+                const sizes = [3, 5, 6, 8, 10, 12, 15, 20, 25, 30, 40, 50, 60, 75, 80, 90, 100];
                 const n = pvAcKw <= 100 ? 1 : Math.ceil(pvAcKw / 100);
                 const unitKw = pickStd(sizes, pvAcKw / n);
                 add("inv_ongrid", n, { kw: unitKw, name: `Invertor on-grid ${unitKw} kW`, nameRu: `Сетевой инвертор ${unitKw} кВт` });
@@ -830,14 +862,20 @@
                 info.bessKwInstalled = bessKw;
             } else if (topology === "container") {
                 containers = Math.ceil(bessKwh / N.containerKwh - 1e-9);
-                const kwhInst = Math.ceil(bessKwh / 100 - 1e-9) * 100;
-                add("container_kwh", kwhInst, {
-                    name: `Containere BESS LFP (bloc DC), ${containers} buc., ${round2(kwhInst / 1000)} MWh`,
-                    nameRu: `Контейнеры BESS: ${containers} шт, ${round2(kwhInst / 1000)} МВт·ч`
+                // кратно контейнеру из норм, без округления до сотни: 5 015,9 давало 5 100 кВт·ч (2026-11-02)
+                const kwhNorm = round2(containers * N.containerKwh);
+                // контейнер из КП добавлен своей строкой — строки «контейнеры за кВт·ч» нет (иначе батарея дважды)
+                if (!input.containerFromExtra) add("container_kwh", kwhNorm, {
+                    name: `Containere BESS LFP (bloc DC), ${containers} buc., ${round2(kwhNorm / 1000)} MWh`,
+                    nameRu: `Контейнеры BESS: ${containers} шт, ${round2(kwhNorm / 1000)} МВт·ч`
                 });
-                add("pcs_kw", bessKw);
+                // станция MV skid добавлена своей строкой — строки «PCS за кВт» нет (иначе PCS дважды)
+                if (!(skid && skid.extra)) add("pcs_kw", bessKw);
                 add("ems_ci", 1, { name: "Sistem EMS (management energetic)", nameRu: "Система EMS" });
-                info.bessKwhInstalled = kwhInst;
+                // в оффере и в цене за кВт·ч: контейнер из КП (Gotion, REPT) — ёмкость модели × число (bessKwhModel, из main.js),
+                // расчёт от Claude — введённая ёмкость как есть
+                const kwhModel = Number(input.bessKwhModel) || 0;
+                info.bessKwhInstalled = kwhModel > 0 ? round2(kwhModel) : input.manual ? bessKwh : kwhNorm;
             }
             info.usableKwh = Math.round((info.bessKwhInstalled || bessKwh) * N.usableShare);
             info.topology = topology;
@@ -874,25 +912,38 @@
         let trafos = 0;
         let tsn = false;
         if (mv) {
-            const kvaNeed = Math.max(bessKw, pvAcKw);
+            // трансформатор СЭС — не меньше AC выбранных инверторов: под батареи Sigen / KSTAR их бывает больше, чем кВтп ÷ 1,15
+            // (решение пользователя 2026-12-21); правило только поднимает мощность, вниз не меняет
+            const kvaNeed = Math.max(bessKw, pvAcKw, hasPv ? Number(info.inverterKw) || 0 : 0);
             const maxUnit = 5000;
-            trafos = Math.max(1, Math.ceil(kvaNeed / maxUnit - 1e-9));
-            const kva = pickStd(N.transformerSizes, kvaNeed / trafos);
+            const groups = Math.max(1, Math.ceil(kvaNeed / maxUnit - 1e-9));
+            const kva = pickStd(N.transformerSizes, kvaNeed / groups);
             const lv = topology === "container" ? "0,69" : "0,4";
+            // трансформатор BESS уже внутри станции MV skid; у батарей на инверторах СЭС — трансформатор листа СЭС
+            trafos = skid || bessOnPvInv ? 0 : groups;
             add("trafo_800", trafos, {
                 unitCost: netMdl("trafo_800") * Math.pow(kva / 800, N.trafoScaleExp),
                 name: `Transformator de putere ${kva} kVA ${voltage}/${lv} kV`,
                 nameRu: `Трансформатор ${kva} кВА ${voltage}/${lv} кВ`
             });
-            add("ktp_800", 1, {
-                unitCost: netMdl("ktp_800") * Math.pow((kva * trafos) / 800, 0.5) * (voltage === "10" ? 0.75 : 1),
-                name: `Post de transformare / celule MT ${voltage} kV`,
-                nameRu: `КТП / ячейки СН ${voltage} кВ`
-            });
+            if (bessOnPvInv) {
+                info.bessOnPvInv = true; // подключение СН — на листе СЭС
+            } else if (bessFeeder && hasPrice("mv_feeder_cell")) {
+                // КТП площадки — на листе СЭС; здесь ячейка отходящей линии на BESS в её РУ СН (одна на 10 МВт)
+                add("mv_feeder_cell", Math.max(1, Math.ceil(bessKw / 10000 - 1e-9)));
+                info.feederCell = true;
+            } else {
+                add("ktp_800", 1, {
+                    unitCost: netMdl("ktp_800") * Math.pow((kva * groups) / 800, 0.5) * (voltage === "10" ? 0.75 : 1),
+                    name: `Post de transformare / celule MT ${voltage} kV`,
+                    nameRu: `КТП / ячейки СН ${voltage} кВ`
+                });
+            }
             info.kva = kva;
             info.trafos = trafos;
-            // КТП собственных нужд — от 10 МВт·ч; меньше — питание с НН основного трансформатора (волна 3, проверить у проектанта)
-            if (topology === "container" && bessKwh > (N.tsnFromKwh ?? 10000)) {
+            // КТП собственных нужд — от 10 МВт·ч; меньше — питание с НН основного трансформатора (волна 3, проверить у проектанта).
+            // У станции со шкафом собственных нужд (aux) — не нужна никогда
+            if (topology === "container" && !(skid && skid.aux) && bessKwh > (N.tsnFromKwh ?? 10000)) {
                 const tsnKva = pickStd(N.transformerSizes, bessKwh / 1000 * N.tsnKvaPerMwh);
                 add("ktp_800", 1, {
                     unitCost: (netMdl("ktp_800") + netMdl("trafo_800")) * Math.pow(tsnKva / 800, 0.6),
@@ -903,10 +954,11 @@
                 tsn = true;
             }
             // учёт по точкам (волна 3): СЭС — граница, выработка, собственные нужды; BESS — накопитель и его нужды
-            // (+ граница, если лист BESS сам по себе); без цены в базе — ТТ учёта, как раньше
-            if (hasPrice("metering_point")) add("metering_point", (hasPv ? 3 : 0) + (hasBess ? 2 : 0) + (!hasPv && !shared ? 1 : 0));
+            // (+ граница, если лист BESS сам по себе); учёт собственных нужд в шкафу aux станции — точка BESS одна;
+            // без цены в базе — ТТ учёта, как раньше
+            if (hasPrice("metering_point")) add("metering_point", (hasPv ? 3 : 0) + (hasBess ? (skid && skid.aux ? 1 : 2) : 0) + (!hasPv && !shared ? 1 : 0));
             else add("ct_meter", 3);
-            if (cells) {
+            if (cells && !mvOnPvSheet) {
                 add("rza_terminal", cells);
                 add("shot", 1);
             }
@@ -966,7 +1018,7 @@
             add("dc_cable_185", Math.ceil(mwh * N.dcCableMPerMwh / 10) * 10);
             add("lug_185", Math.max(12, Math.ceil(mwh * N.lugsPerMwh)));
             add("small_mat_mwh", mwh);
-            add("fire_post", Math.max(1, Math.ceil((containers + trafos) / N.unitsPerFirePost - 1e-9)));
+            add("fire_post", Math.max(1, Math.ceil((containers + trafos + skidUnits) / N.unitsPerFirePost - 1e-9)));
             add("lightning_set", Math.max(1, Math.ceil(mwh / N.mwhPerLightningSet - 1e-9)));
         }
         let joints = 0;
@@ -976,6 +1028,15 @@
             add("cable_slab", Math.ceil(cableMvM / 0.6));
             add("warning_tape", Math.ceil(cableMvM / 100));
             joints = cableMvM > 500 ? Math.ceil(cableMvM / 500) - 1 : 0;
+        }
+        // кабель СН от КТП площадки до BESS (ячейка → RMU станции или трансформатор BESS); длина — норма bessLinkMvM
+        const linkMvM = bessFeeder && !bessOnPvInv ? Math.max(0, Number(N.bessLinkMvM ?? 50)) : 0;
+        if (linkMvM > 0) {
+            add("mv_cable_m", linkMvM, { name: `Cablu MT XLPE 3×1×95 mm² PT → BESS`, nameRu: `Кабель СН от КТП до BESS (${linkMvM} м)` });
+            add("mv_termination", 2, { name: "Manșon terminal MT (PT → BESS)", nameRu: "Концевые муфты СН: КТП и BESS" });
+            add("cable_slab", Math.ceil(linkMvM / 0.6), { name: "Placă de protecție cablu MT (PT → BESS)", nameRu: "Плиты защиты кабеля СН до BESS" });
+            add("warning_tape", Math.ceil(linkMvM / 100), { name: "Bandă de avertizare (PT → BESS)", nameRu: "Сигнальная лента кабеля СН до BESS" });
+            info.linkMvM = linkMvM;
         }
 
         // ---------- СМР ----------
@@ -994,16 +1055,20 @@
             info.siteM2 = area;
         }
         if (mv && cableMvM > 0 && !shared) add("trench_m", cableMvM, { nameRu: "Траншея под кабель СН", section: defSec });
+        if (linkMvM > 0) add("trench_m", linkMvM, { name: "Tranșee pentru cablul MT (PT → BESS)", nameRu: "Траншея под кабель СН до BESS", section: "bess" });
         // подготовка площадки наземной СЭС (волна 3)
         if (seg === "biz" && hasPv && mount === "ground" && hasPrice("site_prep_pv_kwp")) add("site_prep_pv_kwp", pvKwp);
 
         // ---------- Логистика ----------
         // импорт и таможня — отдельно по блокам СЭС и BESS
+        // контейнеры с отдельной строкой доставки (КП) — без импорта 7% (волна 3); станция MV skid едет тем же
+        // комплектом (доставка за кВт·ч по КП) — её PCS тоже без 7%, вместо них пошлина на станцию ниже
+        const viaQuoteFreight = i => hasPrice("bess_freight_kwh") && (i.rateId === "container_kwh" || (skid && i.rateId === "pcs_kw"));
         ["pv", "bess"].forEach(section => {
-            // контейнеры с отдельной строкой доставки (КП) — без импорта 7% (волна 3)
+            // контейнеры и PCS станции с отдельной строкой доставки (КП) — без импорта 7% (волна 3, viaQuoteFreight);
             // модели с пометкой imported (KSTAR, прайс EXW Роттердам) — тоже в импорт
             const importedEq = id => String(id || "").startsWith("eq:") && !!(eqGet(id.slice(3)) || {}).imported;
-            const importedCost = items.filter(i => (IMPORTED.has(i.rateId) || importedEq(i.rateId)) && i.section === section && !(i.rateId === "container_kwh" && hasPrice("bess_freight_kwh")))
+            const importedCost = items.filter(i => (IMPORTED.has(i.rateId) || importedEq(i.rateId)) && i.section === section && !viaQuoteFreight(i))
                 .reduce((s, i) => s + i.quantity * i.cost, 0);
             if (seg === "biz" && importedCost > 0) {
                 const pct = Number(book.rates.import_pct.price) || 0;
@@ -1025,13 +1090,37 @@
             add("manip_trip", Math.max(1, Math.ceil(pvKwp / 250 - 1e-9)));
         }
         if (topology === "container") {
-            // доставка контейнеров и сбор за загрязнение среды — по КП (волна 3), вместо импорта 7% на контейнеры
+            // доставка контейнеров (КП, волна 3) и налог на загрязнение среды — вместо импорта 7% на контейнеры
             const kwhInst = info.bessKwhInstalled || bessKwh;
-            if (hasPrice("bess_freight_kwh")) {
-                add("bess_freight_kwh", kwhInst);
-                if (hasPrice("bess_eco_kwh")) add("bess_eco_kwh", kwhInst);
+            if (hasPrice("bess_freight_kwh")) add("bess_freight_kwh", kwhInst);
+            // налог на загрязнение среды при ввозе (Закон 1540/1998, ст. 11, анекса 8, ред. 04.02.2025): аккумуляторы 8507,
+            // кроме свинцовых и Ni-Cd (LFP — 8507 60), — % от фактурной стоимости (норма batteryEcoPct, 1,8%), а не за кг.
+            // Стоимость — строки контейнеров с правками (batteryValueMdl из main.js), иначе своя строка генератора
+            const ecoPct = Number(N.batteryEcoPct ?? 1.8);
+            const contItem = items.find(i => i.rateId === "container_kwh");
+            const batteryValue = Number(input.batteryValueMdl) > 0 ? Number(input.batteryValueMdl) : contItem ? contItem.quantity * contItem.cost : 0;
+            if (ecoPct > 0 && batteryValue > 0) {
+                add("bess_eco_kwh", 1, {
+                    unitCost: batteryValue * ecoPct / 100, unit: "lot", section: "bess",
+                    name: `Taxa pentru mărfurile care poluează mediul: acumulatoare LFP (${ecoPct}% din valoarea facturată)`,
+                    nameRu: `Налог на загрязнение среды: аккумуляторы LFP (${ecoPct}% от фактурной стоимости)`,
+                    status: "inv", src: "Закон 1540/1998, ст. 11 ч. (4), (5), анекса 8 (ред. 04.02.2025): 8507 — 1,8% от фактурной стоимости при ввозе", date: "02.2025"
+                });
             }
-            const heavy = containers + trafos + (tsn ? 1 : 0);
+            // утилизация батарей по массе: количество строки — масса, т (по норме containerTPerMwh, правится в строке), цена за тонну — ставка базы
+            const massT = Math.round(kwhInst / 1000 * Number(N.containerTPerMwh ?? 8.37) * 10) / 10;
+            if (massT > 0 && hasPrice("bess_eco_tax_t")) add("bess_eco_tax_t", massT, { section: "bess" });
+            // пошлина на станцию MV skid (инвертор) — % от её цены, норма pcsDutyPct (по КП поставщика)
+            const dutyPct = Number(N.pcsDutyPct ?? 8);
+            if (skid && dutyPct > 0 && hasPrice(skid.rateId)) {
+                add("import_pct", 1, {
+                    unitCost: netMdl(skid.rateId) * skidUnits * dutyPct / 100, unit: "lot", section: "bess",
+                    name: `Taxă vamală ${dutyPct}% pentru stația MV (PCS)`,
+                    nameRu: `Пошлина ${dutyPct}% на станцию MV skid (PCS)`,
+                    status: book.rates[skid.rateId].status, src: `Пошлина ${dutyPct}% от цены станции (норма pcsDutyPct, по КП поставщика)`, date: book.rates[skid.rateId].date
+                });
+            }
+            const heavy = containers + trafos + skidUnits + (tsn ? 1 : 0);
             add("crane_h", Math.max(N.craneMinHours, Math.ceil(heavy * N.craneHoursPerUnit)));
             if (distanceKm > 0) add("crane_km", distanceKm * 2);
             add("crane_cw", 1);
@@ -1051,7 +1140,9 @@
                 : { name: "Montaj și conectare invertor hibrid Sigen și baterie SigenStack", nameRu: "Монтаж и подключение гибридного инвертора Sigen и батареи SigenStack" });
             if (cableLvM > 0) add("lv_cable_lay_m", cableLvM);
         } else if (topology === "hv") {
-            add("cabinet_install", 1, { name: "Montaj și conectare invertor hibrid și baterii HV", nameRu: "Монтаж и подключение гибридного инвертора и батарей HV" });
+            add("cabinet_install", 1, sel.family === "lv"
+                ? { name: "Montaj și conectare invertor hibrid și acumulator", nameRu: "Монтаж и подключение гибридного инвертора и аккумулятора" }
+                : { name: "Montaj și conectare invertor hibrid și baterii HV", nameRu: "Монтаж и подключение гибридного инвертора и батарей HV" });
             if (cableLvM > 0) add("lv_cable_lay_m", cableLvM);
         }
         if (topology === "cabinet") {
@@ -1068,6 +1159,7 @@
         if (topology === "container") add("bess_install_mwh", bessKwh / 1000);
         if (mv) {
             if (cableMvM > 0 && !shared) add("mv_cable_lay_m", cableMvM);
+            if (linkMvM > 0) add("mv_cable_lay_m", linkMvM, { name: "Pozarea cablului MT în tranșee (PT → BESS)", nameRu: "Прокладка кабеля СН до BESS" });
             if (joints) add("mv_joint", joints);
             add("trafo_install", trafos + (tsn ? 1 : 0));
             if (cells) add("metering_scada_cell", cells);
@@ -1076,11 +1168,13 @@
         // ---------- Пусконаладка ----------
         if (topology === "cabinet" || topology === "container" || topology === "hv") add("bess_comm_ci", 1, { kw: bessKw });
         if (mv) {
-            add("mv_tests", 1);
-            add("mv_connect", 1);
+            if (!mvOnPvSheet) {
+                add("mv_tests", 1);
+                add("mv_connect", 1);
+            }
             const pTot = Math.max(bessKw, pvKwp);
             add("isee_tests_15mw", 1, { unitCost: Math.max(30000, netMdl("isee_tests_15mw") * Math.sqrt(pTot / 15000)) });
-            if (cells) {
+            if (cells && !mvOnPvSheet) {
                 add("rza_comm_cell", cells);
                 add("shot_comm", 1);
             }
@@ -1121,6 +1215,7 @@
         info.bessKwhRequested = bessKwh;
         info.estShare = Math.round(estShare);
         info.sharedWithPv = shared;
+        info.skid = skid ? { rateId: skid.rateId, units: skidUnits, kw: Number(skid.kw) || 0, aux: !!skid.aux } : null;
         info.phases = phases;
         const opt = e => ({ id: e.id, label: `${eqLabel(e)} · ${e.kw} кВт · ${Math.round(eqNet(e)).toLocaleString("ru-RU")} MDL без TVA` });
         const usedInv = sel.hybInv || sel.pvInv;

@@ -46,6 +46,7 @@ window.RATEBOOK = {
         pcs_kw:           { ru: "PCS для контейнеров (за кВт)", ro: "Sistem de conversie a puterii (PCS)", cat: "main-equipment", unit: "kW" },
         trafo_800:        { ru: "Трансформатор силовой (база 800 кВА)", ro: "Transformator de putere", cat: "main-equipment", unit: "buc" },
         ktp_800:          { ru: "КТП / РУ СН в сборе (без трансформатора, база 800 кВА)", ro: "Post de transformare compact (PTC) cu celule MT", cat: "main-equipment", unit: "buc" },
+        mv_feeder_cell:   { ru: "Ячейка СН отходящей линии на BESS в КТП площадки (вакуумный выключатель, РЗА)", ro: "Celulă MT de plecare către BESS (întrerupător în vid, protecții RZA)", cat: "main-equipment", unit: "buc", quote: true },
         ems_ci:           { ru: "Контроллер EMS + счётчик в точке подключения", ro: "Controler EMS + contor la punctul de racordare", cat: "main-equipment", unit: "set" },
         zero_export_kit:  { ru: "Комплект ограничения экспорта (смарт-счётчик)", ro: "Sistem de limitare a exportului (smart meter)", cat: "main-equipment", unit: "set" },
         scada_iec104:     { ru: "SCADA / телемеханика IEC 60870-5-104", ro: "Sistem SCADA IEC 60870-5-104 (RTU, licențe, integrare)", cat: "main-equipment", unit: "set" },
@@ -56,12 +57,12 @@ window.RATEBOOK = {
         // в этом файле их нет; пока файл не загружен, позиции не видны в списках и не мешают расчёту
         gotion_grid5015:  { ru: "Контейнер BESS Gotion GRID 5015 (20 ft, 5 015,9 кВт·ч, LFP, жидкостное охлаждение)", ro: "Container BESS Gotion GRID 5015 (20 ft, 5.015,9 kWh, LFP, răcire cu lichid)", cat: "main-equipment", unit: "buc", kwh: 5015.9, quote: true },
         rept_powtrix_5015:{ ru: "Контейнер BESS REPT Powtrix 2.0 / Cospowers EnerGalactic-5015-0.5C (20 ft, 5 015 кВт·ч, LFP, жидкостное охлаждение)", ro: "Container BESS REPT Powtrix 2.0 / Cospowers EnerGalactic-5015-0.5C (20 ft, 5.015 kWh, LFP, răcire cu lichid)", cat: "main-equipment", unit: "buc", kwh: 5015, quote: true },
-        sinexcel_skid_2500:{ ru: "MV Skid Sinexcel SES2H-2500-MV-EX (PCS 2×1 250 кВт, трансформатор 2 650 кВА, RMU, 20 ft)", ro: "Stație MV Skid Sinexcel SES2H-2500-MV-EX (PCS 2×1.250 kW, transformator 2.650 kVA, RMU, 20 ft)", cat: "main-equipment", unit: "buc", kw: 2500, quote: true },
-        sinexcel_skid_5000:{ ru: "MV Skid Sinexcel 5 МВт (PCS, трансформатор, RMU)", ro: "Stație MV Skid Sinexcel 5 MW (PCS, transformator, RMU)", cat: "main-equipment", unit: "buc", kw: 5000, quote: true },
+        sinexcel_skid_2500:{ ru: "MV Skid Sinexcel SES2H-2500-MV-EX (PCS 2×1 250 кВт, трансформатор 2 650 кВА, RMU, 20 ft)", ro: "Stație MV Skid Sinexcel SES2H-2500-MV-EX (PCS 2×1.250 kW, transformator 2.650 kVA, RMU, 20 ft)", cat: "main-equipment", unit: "buc", kw: 2500, skid: true, aux: true, quote: true },
+        sinexcel_skid_5000:{ ru: "MV Skid Sinexcel 5 МВт (PCS, трансформатор, RMU)", ro: "Stație MV Skid Sinexcel 5 MW (PCS, transformator, RMU)", cat: "main-equipment", unit: "buc", kw: 5000, skid: true, quote: true },
         // Волна 3 ревизии (2026-10-30): цены — только в базе ставок; со старой базой этих цен нет,
         // и генератор считает по-прежнему (quote: без цены позиция не добавляется и не мешает проверке базы)
         bess_freight_kwh: { ru: "Доставка контейнеров BESS до объекта (за кВт·ч)", ro: "Transport containere BESS până la obiect", cat: "logistics", unit: "kWh", quote: true },
-        bess_eco_kwh:     { ru: "Сбор за загрязнение среды при ввозе аккумуляторов (за кВт·ч)", ro: "Taxa pentru mărfurile care poluează mediul (acumulatoare)", cat: "logistics", unit: "kWh", quote: true },
+        bess_eco_kwh:     { ru: "Налог на загрязнение среды при ввозе аккумуляторов (% от фактурной стоимости, Закон 1540/1998)", ro: "Taxa pentru mărfurile care poluează mediul (acumulatoare)", cat: "logistics", unit: "lot", quote: true },
         foundation_design_unit: { ru: "Проект фундамента (за основание)", ro: "Proiectarea fundațiilor (per fundație)", cat: "engineering", unit: "buc", quote: true },
         site_prep_pv_kwp: { ru: "Подготовка площадки наземной СЭС (за кВтп)", ro: "Lucrări de amenajare și pregătire a terenului pentru parcul fotovoltaic", cat: "civil", unit: "kWp", quote: true },
         meteo_station:    { ru: "Метеостанция (излучение, температура модулей и воздуха, ветер)", ro: "Stație meteo (radiație, temperatura modulelor și a aerului, vânt)", cat: "main-equipment", unit: "buc", quote: true },
@@ -104,7 +105,7 @@ window.RATEBOOK = {
         manip_trip:       { ru: "Манипулятор, рейс", ro: "Transport cu manipulator (cursă)", cat: "logistics", unit: "cursă" },
         lowboy_km:        { ru: "Трал (за км)", ro: "Transport agabaritic (trailer), per km", cat: "logistics", unit: "km" },
         import_pct:       { ru: "Доставка импортного оборудования и таможня (% от оборудования)", ro: "Transport internațional, vămuire și asigurare echipamente", cat: "logistics", unit: "%" },
-        bess_eco_tax_t:   { ru: "Налог на утилизацию батарей при ввозе (2 лея/кг), за тонну", ro: "Taxa pentru poluarea mediului la importul bateriilor (2 lei/kg)", cat: "logistics", unit: "t", quote: true },
+        bess_eco_tax_t:   { ru: "Утилизация батарей по массе (за тонну; масса — в количестве строки)", ro: "Contribuție pentru gestionarea deșeurilor de baterii (per tonă)", cat: "logistics", unit: "t", quote: true },
         sinexcel_duty_2500:{ ru: "Таможенная пошлина 8% на MV Skid Sinexcel 2,5 МВт", ro: "Taxă vamală 8% pentru stația MV Skid 2,5 MW", cat: "logistics", unit: "lot", quote: true },
         bess_freight_5mwh:{ ru: "Логистика комплекта BESS 2,5 МВт / 5 МВт·ч из Китая (2 × 20 ft)", ro: "Logistica sistemului BESS 2,5 MW / 5 MWh din China (2 containere 20 ft)", cat: "logistics", unit: "lot", quote: true },
 

@@ -403,6 +403,47 @@
         return `${it.rateId || "x"}|${it.name}`;
     }
 
+    // Контейнеры из КП (ставки с kwh: Gotion GRID 5015, REPT Powtrix) — ёмкость модели × количество
+    // по строкам, заменённым из базы, и своим строкам (2026-11-02)
+    function quoteKwh(genItems, edits, extra) {
+        const rates = window.RATEBOOK_ACTIVE.rates;
+        const rows = genItems.map(it => edits[itemKey(it)] && { ...it, ...edits[itemKey(it)] }).filter(x => x && !x.removed).concat(extra || []);
+        return rows.reduce((s, x) => s + (Number((rates[x.rateId] || {}).kwh) || 0) * (Number(x.quantity) || 0), 0);
+    }
+    // Стоимость батарей (MDL без TVA) для налога на загрязнение среды — % от фактурной стоимости (Закон 1540/1998, анекса 8):
+    // строки контейнеров с правками и контейнеры из КП своей позицией (2026-11-03)
+    function batteryValue(genItems, edits, extra) {
+        const rates = window.RATEBOOK_ACTIVE.rates;
+        const rows = genItems.map(it => edits[itemKey(it)] ? { ...it, ...edits[itemKey(it)] } : it).filter(x => !x.removed).concat(extra || []);
+        return rows.filter(x => x.rateId === "container_kwh" || (rates[x.rateId] || {}).kwh)
+            .reduce((s, x) => s + (Number(x.quantity) || 0) * (Number(x.cost) || 0), 0);
+    }
+    // Станция MV skid из КП (ставки со skid: PCS + трансформатор + RMU, aux — шкаф собственных нужд) вместо строки
+    // «PCS за кВт»: генератор не считает BESS свой трансформатор, КТП и КТП СН, а импорт 7% на PCS — пошлиной (2026-11-03)
+    function quoteSkid(genItems, edits, extra) {
+        const rates = window.RATEBOOK_ACTIVE.rates;
+        const isSkid = x => (rates[x.rateId] || {}).skid && Number(x.quantity) > 0;
+        const replaced = genItems.map(it => edits[itemKey(it)] && { ...it, ...edits[itemKey(it)] }).filter(x => x && !x.removed && isSkid(x));
+        const added = (extra || []).filter(isSkid);
+        const rows = replaced.concat(added);
+        if (!rows.length) return null;
+        const r = rates[rows[0].rateId];
+        // станция своей строкой («+ Позиция»), а строка «PCS за кВт» не заменена — генератор её не добавит, иначе PCS дважды
+        return { rateId: rows[0].rateId, units: rows.reduce((s, x) => s + Number(x.quantity), 0), kw: Number(r.kw) || 0, aux: !!r.aux, extra: !replaced.length };
+    }
+    // Строка контейнеров называлась по ёмкости, округлённой до сотни («…, 1 buc., 5.1 MWh»):
+    // правка под старым названием переходит на новое при том же числе контейнеров
+    function moveContainerEdit(genItems, edits) {
+        const it = genItems.find(i => i.rateId === "container_kwh");
+        if (!it || edits[itemKey(it)]) return;
+        const count = s => (String(s).match(/, (\d+) buc\./) || [])[1];
+        const old = Object.keys(edits).find(k => k.startsWith("container_kwh|") && count(k) === count(it.name));
+        if (!old) return;
+        const e = edits[itemKey(it)] = edits[old];
+        delete edits[old];
+        if (e.genQty != null) e.genQty = it.quantity;
+    }
+
     // Опция ниже итога — только услуга увеличения мощности. Аккумулятор с 2026-10-19 — блок B оффера
     // со своим итогом и ценой за кВт·ч и кВт (запрос пользователя), у дома и у бизнеса.
     function isOptionalItem(it) {
@@ -525,12 +566,28 @@
     }
 
     function buildItems(sheet) {
-        const gen = GEN.generate(genInput(sheet));
+        const input = genInput(sheet);
+        let gen = GEN.generate(input);
         const st = store(sheet);
         const edits = st.edits || {};
         // мощности не заданы (новый проект) — позиций нет: проект и сдача появятся вместе с кВтп или кВт·ч
         const noPower = !(gen.info.pvKwp > 0) && !(gen.info.bessKw > 0) && !(gen.info.bessKwh > 0);
-        const genItems = state.manual || noPower ? [] : gen.items;
+        let genItems = state.manual || noPower ? [] : gen.items;
+        if (gen.info.topology === "container") {
+            moveContainerEdit(genItems, edits);
+            // контейнер или станция MV skid из КП — второй проход: ёмкость модели (оффер, цена за кВт·ч, доставка и сбор за кВт·ч)
+            // и состав станции (без своего трансформатора, КТП и КТП СН у BESS, пошлина вместо импорта 7%)
+            const kwhModel = quoteKwh(genItems, edits, st.extra);
+            const pcsSkid = quoteSkid(genItems, edits, st.extra);
+            // контейнер из КП своей строкой, строка «контейнеры за кВт·ч» не заменена — генератор её не добавит
+            const containerFromExtra = kwhModel > 0 && !(quoteKwh(genItems, edits, []) > 0);
+            // налог на загрязнение среды — от стоимости батарей с правками (цена контейнера из КП, а не ставка за кВт·ч)
+            const batteryValueMdl = batteryValue(genItems, edits, st.extra);
+            if (kwhModel > 0 || pcsSkid || batteryValueMdl > 0) {
+                gen = GEN.generate({ ...input, bessKwhModel: kwhModel || undefined, pcsSkid, containerFromExtra, batteryValueMdl });
+                if (genItems.length) genItems = gen.items;
+            }
+        }
         // _key — ключ правки по исходному названию генератора: после переименования правки не теряются.
         // _genQty — количество по расчёту: если его правили руками, а мощность сменилась, — предупреждение.
         const items = genItems.map(it => {
